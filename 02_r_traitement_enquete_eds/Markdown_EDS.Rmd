@@ -1,0 +1,3053 @@
+---
+title: "Cas pratique EDS - Partie A : préparation des données et jointures"
+subtitle: "Traitement des données manquantes dans une EDS - ENSAE Dakar AS3"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  word_document:
+    toc: true
+  html_document:
+    toc: true
+    toc_depth: '3'
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, comment = "")
+
+View <- function(...) invisible(NULL)
+```
+
+
+# Préparation
+
+```{r librairies}
+## PARTIE A ----
+
+
+#setwd("C:/Users/HP/Documents/ASSZ") 
+#install.packages("dplyr")
+#install.packages("naniar")
+library(dplyr)
+getwd()
+```
+
+# A1. Importation des fichiers
+
+## Importation sécurisée
+
+```{r a1-import}
+#A1. Importer les fichiers sans perte d'information. Importer les huit fichiers sous R en forçant les 
+#identifiants hhid et caseid en chaîne de caractères. Comparer avec une importation par défaut et 
+#expliquer ce qui arrive au ménage 00105 et à la femme 0010305. Vérifier ensuite les dimensions de chaque 
+#fichier par rapport aux effectifs annoncés.
+getwd()
+# Fonction d'importation sécurisée
+library(dplyr) 
+lire = function(f, ids) {
+  read.csv(f, na.strings = "", encoding = "UTF-8", 
+           colClasses = setNames(rep("character", length(ids)), ids))
+}
+# Importation des fichiers
+regions = read.csv( "regions.csv", na.strings = c("", "NA"), encoding = "UTF-8")
+equipes = read.csv( "equipes.csv", na.strings = c("", "NA"), encoding = "UTF-8")
+grappes = lire("grappes.csv", "v001")
+menages = lire("menages.csv", c("hhid","v001"))
+membres = lire("membres.csv", c("hhid", "hvidx"))
+femmes = lire("femmes.csv", c("caseid", "hhid", "v001", "hv002", "v003"))
+naissances = lire ("naissances.csv", c("caseid", "bidx"))
+biomarqueurs = lire ("biomarqueurs.csv", c("caseid"))
+
+View(regions)
+View(equipes)
+View(menages)
+ 
+str(menages)
+```
+
+## Comparaison avec l'importation par défaut
+
+```{r a1-comparaison}
+# Comparaison avecnimportation par défaut
+
+menages_defaut = read.csv("menages.csv")
+femmes_defaut = read.csv("femmes.csv")
+View(menages)
+View(menages_defaut)
+str(menages)
+str(menages_defaut)
+
+#Comparaison du ménages 00105
+menages %>%
+  filter(hhid == "00105")
+
+menages_defaut %>%
+  filter(hhid == 105)
+
+#Comparaison de la femme 0010305
+femmes %>% 
+  filter(caseid == "0010305")
+
+femmes_defaut %>% 
+  filter(caseid == 10305)
+```
+
+## Vérification des dimensions
+
+```{r a1-dimensions}
+## Vérification des dimensions 
+dim(regions)
+dim(equipes)
+dim(grappes)
+dim(menages)
+dim(membres)
+```
+
+# A2. Clés, doublons et intégrité référentielle
+
+## Base ménages
+
+```{r a2-menages}
+#A2. Contrôler les clés. Pour chaque fichier, identifier la clé primaire et vérifier son unicité. Certains fichiers
+##  Base ménages clé primaire = hhid
+View(menages)
+menages %>% 
+  group_by_all() %>%
+  filter(n()>1) 
+##Les soublons sont 00619 & 25412
+
+#doubons de clé
+menages %>% 
+  group_by(hhid) %>%
+  filter(n()>1) 
+
+#Suppression des doublons
+menages_unique = menages[!duplicated(menages), ]
+dim(menages_unique)
+```
+
+## Base membres
+
+```{r a2-membres}
+##Base membres : clé primaire créée == id_membre
+View(membres)
+
+membres = membres %>%
+  mutate(id_membre = paste0(hhid,hvidx))
+View(membres)
+str(membres$id_membre)
+
+#doublons exacts
+membres %>% 
+  group_by_all() %>%
+  filter(n()>1)
+#doublons de clé
+membres %>% 
+  group_by(id_membre) %>%
+  filter(n()>1)
+#Pas de doublons 
+```
+
+## Base femmes
+
+```{r a2-femmes}
+##Base femmes 
+View(femmes)
+#doublons exact
+femmes %>% 
+  group_by_all() %>%
+  filter(n()>1)
+
+#doublons de clé
+femmes %>% 
+  group_by(caseid) %>%
+  filter(n()>1)
+dim(femmes)
+#Pas de doublons 
+```
+
+## Base naissances
+
+```{r a2-naissances}
+##Base naissances 
+View(naissances)
+
+naissances = naissances %>%
+  mutate(id_naissances = paste0(caseid,bidx))
+str(naissances$id_naissances)
+
+#doublons exacts
+naissances %>% 
+  group_by_all() %>%
+  filter(n()>1)
+#suppression des doublons 
+naissances_unique = naissances[!duplicated(naissances), ]
+dim(naissances_unique)
+
+#doublons de clé
+naissances_unique %>% 
+  group_by(id_naissances) %>%
+  filter(n()>1)
+```
+
+## Équipes et biomarqueurs
+
+```{r a2-equipes-bio}
+##equipes 
+View(equipes)
+#Pas de doublons
+
+##Biomarqueurs 
+View(biomarqueurs)
+
+#doublons exacts
+biomarqueurs %>% 
+  group_by_all() %>%
+  filter(n()>1)
+#doublons de clé 
+biomarqueurs %>% 
+  group_by(caseid) %>%
+  filter(n()>1)
+
+#Pas de doiblons 
+```
+
+## Intégrité référentielle (orphelins)
+
+```{r a2-orphelins}
+### Vérifier ensuite l'intégrité référentielle : chaque naissance doit correspondre à une femme, 
+#chaque femme à un membre éligible, chaque ménage à une grappe. Lister les enregistrements orphelins. 
+
+##chaque naissance doit correspondre à une femme
+#Les naissances orphelines 
+naissances_orphelines = anti_join(naissances_unique, femmes,by="caseid")
+dim(naissances_orphelines)
+
+View(naissances_orphelines)
+
+
+#chaque femme à un membre éligible
+
+femmes = femmes %>% 
+  mutate(hhid=substr(caseid, 1,5), seynabou = substr(caseid, 6,7))
+
+femmes_orphelines = anti_join(femmes,membres, by = "hhid" )
+
+dim(femmes_orphelines)
+
+
+##chaque ménage à une grappe
+View(menages_unique)
+View(grappes)
+
+menages_orphelins <- anti_join(menages_unique, grappes, by="v001")
+nrow(menages_orphelins)
+# Intégrité inférentielle respectée
+```
+
+# A3. Cohérence entre fichiers
+
+## A3.1 Âge des femmes
+
+```{r a3-ages}
+#A3. Contrôler la cohérence entre fichiers. Comparer l'âge de chaque femme dans femmes.csv (v012) et 
+#dans la grille des membres (hv105), et repérer les âges incompatibles avec l'éligibilité. Vérifier que le 
+#nombre de naissances listées dans naissances.csv pour chaque femme est égal à v208. Vérifier que les 
+#femmes présentes dans biomarqueurs.csv appartiennent bien à des ménages sélectionnés.
+
+
+# A3.1 Age de la femme : femmes (v012) vs grille des membres (hv105)
+# ------------------------------------------------------------------
+
+# Clé de jointure : hhid + numéro de ligne du membre
+# (caseid = hhid (5 caractères) + numéro de ligne (2 caractères), cf. A2)
+# On passe le numéro de ligne en entier pour éviter "05" vs "5"
+View(membres)
+View(femmes)
+femmes = femmes %>%
+  mutate(hhid = substr(caseid, 1, 5),
+         hvidx_num = as.integer(substr(caseid, 6, 7)))
+
+membres = membres %>%
+  mutate(hvidx_num = as.integer(hvidx))
+
+ages = femmes %>%
+  select(caseid, hhid, hvidx_num, v012) %>%
+  left_join(membres %>% select(hhid, hvidx_num, hv105),
+            by = c("hhid", "hvidx_num")) %>%
+  mutate(v012 = as.numeric(v012),
+         hv105 = as.numeric(hv105),
+         ecart = v012 - hv105)
+
+ages_ecart <- ages %>% filter(ecart!=0)
+dim(ages_ecart)
+age_ecart_m <- ages %>% filter(is.na(ecart))
+dim(age_ecart_m)
+#Il y a 4 femmes dont l'âge déclaré dans la base femmes est différent de celui dans la 
+# la base membres. 828 femmes présentent des valeurs manquantes  (dans les deux bases). Les 7287 restantes ont les mêmes
+#les mêmes âges dans les deux bases.
+
+
+
+
+# Femmes sans correspondance dans la grille (hv105 manquant)
+sum(is.na(ages$hv105))
+
+# Codes spéciaux éventuels (ex. 98 = "ne sait pas") à repérer avant de comparer
+summary(ages$v012)
+summary(ages$hv105)
+base::table(ages$hv105[ages$hv105 > 49], useNA = "ifany")
+
+# Ages différents entre les deux sources
+ages_diff = ages %>% filter(!is.na(ecart) & ecart != 0)
+nrow(ages_diff)
+base::table(ages_diff$ecart)       # distribution des écarts
+View(ages_diff)
+
+# Ages incompatibles avec l'éligibilité (femmes enquêtées : 15-49 ans)
+ages_incomp = ages %>%
+  filter(v012 < 15 | v012 > 49 | hv105 < 15 | hv105 > 49)
+nrow(ages_incomp)
+View(ages_incomp)
+# Il y a 4 femmes dont les âges sont imcompatibles avec l'éligibilité
+
+
+# Cas où l'incompatibilité vient d'une seule source
+ages %>%
+  mutate(elig_v012 = v012 >= 15 & v012 <= 49,
+         elig_hv105 = hv105 >= 15 & hv105 <= 49) %>%
+  count(elig_v012, elig_hv105)
+```
+
+## A3.2 Nombre de naissances
+
+```{r a3-naissances}
+# ------------------------------------------------------------------
+# A3.2 Nombre de naissances : naissances.csv vs v208
+# ------------------------------------------------------------------
+
+# Nombre de naissances listées par femme (on utilise la base sans doublons)
+nb_naiss = naissances_unique %>%
+  count(caseid, name = "n_naiss")
+View(nb_naiss)
+naiss_check = femmes %>%
+  select(caseid, v208) %>%
+  left_join(nb_naiss, by = "caseid") %>%
+  mutate(v208 = as.numeric(v208),
+         n_naiss = ifelse(is.na(n_naiss), 0, n_naiss),   # femme sans naissance listée = 0
+         ecart_naiss = n_naiss - v208)
+View(naiss_check)
+# Femmes pour lesquelles les deux chiffres sont incohérents
+naiss_incoh = naiss_check %>% filter(ecart_naiss != 0 | is.na(v208))
+View(naiss_incoh)
+nrow(naiss_incoh)
+base::table(naiss_incoh$ecart_naiss, useNA = "ifany")
+View(naiss_incoh)
+
+# Sens de l'écart
+sum(naiss_check$ecart_naiss > 0, na.rm = TRUE)   # plus de naissances listées que v208
+sum(naiss_check$ecart_naiss < 0, na.rm = TRUE)   # moins de naissances listées que v208
+```
+
+## A3.3 Biomarqueurs et ménages sélectionnés
+
+```{r a3-biomarqueurs}
+# ------------------------------------------------------------------
+# A3.3 Biomarqueurs : femmes appartenant à des ménages sélectionnés
+# ------------------------------------------------------------------
+
+# a) Les femmes des biomarqueurs existent-elles dans femmes ?
+bio_sans_femme = anti_join(biomarqueurs, femmes, by = "caseid")
+nrow(bio_sans_femme)
+
+# b) Leur ménage existe-t-il dans la base ménages ?
+bio = biomarqueurs %>%
+  mutate(hhid = substr(caseid, 1, 5))
+
+bio_sans_menage = anti_join(bio, menages_unique, by = "hhid")
+nrow(bio_sans_menage)
+
+# c) Le ménage est-il "sélectionné" pour les biomarqueurs ?
+names(menages_unique)
+
+# A4. Base « femmes »
+
+## Jointures successives
+
+```
+
+```{r a4-jointures}
+
+
+
+#A4. Construire la base « femmes ». Partir de femmes.csv et y rattacher successivement les caractéristiques 
+#du ménage, de la grappe, de la région et de l'équipe, puis la mesure d'hémoglobine. Après chaque jointure, 
+#vérifier que le nombre de lignes reste égal à 8 119 et expliquer ce qui se passerait si l'on joignait 
+#directement le fichier des naissances.
+
+#Jointure de femmes avec menage_unique
+Femmes <- left_join(femmes, menages_unique, by= "hhid")%>% select(-(v001.x)) %>% rename(v001=v001.y)
+nrow(Femmes)
+
+#Jointure de Femmes avec grappes
+Femmes <- left_join(Femmes, grappes, by= "v001") 
+nrow(Femmes)
+
+#Jointure de femmes avec région
+View(regions)
+Femmes <- left_join(Femmes, regions, by= "v024") 
+nrow(Femmes)
+
+#Jointure de femmes avec équipe
+View(equipes)
+Femmes <- left_join(Femmes, equipes, by= "equipe") 
+nrow(Femmes)
+
+#Jointure de femmes avec la mesure de l'hémoglobine
+Femmes <- left_join(Femmes, biomarqueurs , by= "caseid") 
+nrow(Femmes)
+```
+
+## Jointure directe avec les naissances
+
+```{r a4-jointure-naissances}
+#Ce qu'il se passerait si on joignait directement le fichier des naissances
+View(naissances)
+Femme <- left_join(femmes, naissances, by= "caseid") 
+nrow(Femme)
+
+nrow(femmes)
+#Puisqu-une femme peut avoir plus d'une naissance, alors le left_join fait correspondre à chaque femme
+#les lignes des naissances correspondantes 
+```
+
+# A5. Base « dernière naissance »
+
+```{r a5-derniere-naissance}
+#A5. Construire la base « dernière naissance ». Extraire les naissances de rang bidx = 1, après avoir traité 
+#les doublons et les orphelins, puis y rattacher les caractéristiques de la mère, du ménage et de la grappe. 
+#Justifier le choix de la naissance la plus récente pour l'étude des consultations prénatales.
+# 0. Vérifier le codage de bidx (il est en texte, car forcé à l'import)
+base::table(naissances_unique$bidx, useNA = "ifany")
+
+# 1. Retirer les orphelins (naissances sans mère dans femmes)
+naiss_ok = naissances_unique %>%
+  semi_join(femmes, by = "caseid")
+nrow(naissances_unique) - nrow(naiss_ok)     # nombre d'orphelins retirés
+
+# 2. Garder la naissance la plus récente
+derniere = naiss_ok %>% filter(bidx == "1")
+stopifnot(!anyDuplicated(derniere$caseid))   # une ligne par femme
+
+# 3. Rattacher la mère, le ménage, la grappe, la région, l'équipe
+derniere_naissance = left_join(derniere, femmes, by = "caseid")
+dim(derniere_naissance)
+derniere_naissance <- left_join(derniere_naissance, menages_unique, by = "hhid")%>% select(-(v001.x)) %>% rename(v001=v001.y)
+dim(derniere_naissance)
+derniere_naissance <- left_join(derniere_naissance, grappes, by="v001")
+stopifnot(nrow(derniere_naissance) == nrow(derniere))
+dim(derniere_naissance)
+# 4. Contrôles
+names(derniere_naissance)                          # chercher des .x / .y
+colSums(is.na(derniere_naissance[, c("v025", "hv270")]))
+```
+
+# A6. Variables d'analyse
+
+## Visites prénatales : ANC4 et ANC8
+
+```{r a6-anc}
+#A6. Créer les variables d'analyse. À partir des codes du questionnaire, créer : 
+#• les indicatrices ANC4 (au moins quatre visites) et ANC8 (au moins huit visites), sans traiter le code 
+#98 comme un nombre de visites ; 
+#• un poids de naissance exploitable, en isolant les codes 9996 et 9998 et les valeurs impossibles ; 
+#• une indicatrice de faible poids de naissance, inférieur à 2 500 grammes ; 
+#• le taux d'hémoglobine en g/dl et une indicatrice d'anémie tenant compte de la grossesse ; 
+#• un niveau d'instruction où le code 9 est traité comme manquant ; 
+#• une variable de statut pour chaque variable d'intérêt, distinguant valeur observée, non-réponse, « 
+#ne sait pas », non applicable et non prévu par le protocole. 
+#Le livrable de la partie A  %>%  un script reproductible, les deux bases d'analyse et une note qui décrit chaque 
+#anomalie rencontrée et la décision prise. 
+
+derniere_naissance <- derniere_naissance %>%
+  mutate(m14 = as.numeric(m14),
+         ANC4 = case_when(
+           m14 == 98 ~ 98,    
+           m14 >= 4  ~ 1,
+           m14 < 4   ~ 0,
+           TRUE      ~ m14    
+         ))
+
+derniere_naissance <- derniere_naissance %>%
+  mutate(m14 = as.numeric(m14),
+         ANC8 = case_when(
+           m14 == 98 ~ 98,    
+           m14 >= 8  ~ 1,
+           m14 < 8   ~ 0,
+           TRUE      ~ m14    
+         ))
+```
+
+## Poids de naissance
+
+```{r a6-poids}
+View(naissances)
+str(derniere_naissance)
+
+# Valeurs hors codes spéciaux : repérer les valeurs aberrantes
+poids_vus <- derniere_naissance$m19[!derniere_naissance$m19 %in% c(9996, 9998)]
+summary(poids_vus)
+sort(unique(poids_vus))[1:10]                      # les plus petites valeurs
+sort(unique(poids_vus), decreasing = TRUE)[1:10]   # les plus grandes
+
+derniere_naissance <- derniere_naissance %>%
+  mutate(
+    poids_exploi = case_when(
+      m19 == 9996 ~ "non pesé",
+      m19 == 9998 ~ "ne sait pas",
+      is.na(m19) ~ "non réponse",
+      m19 < 500 | m19 > 6000 ~ "invalide",
+      TRUE                   ~ "observé"
+    )
+  )
+View(derniere_naissance)
+
+derniere_naissance <- derniere_naissance %>%
+  mutate(
+    poids_naiss = ifelse(poids_exploi == "observé", m19, NA),
+    faible_poids = as.integer(poids_naiss < 2500)
+  )
+```
+
+## Hémoglobine et anémie
+
+```{r a6-hemoglobine}
+View(biomarqueurs)
+View(Femmes)
+
+str(Femmes)
+Femmes <- Femmes %>%
+  mutate(
+    statut_hb = case_when(
+      hv027 != 1                ~ "non prévu protocole",  # ménage non sélectionné h027 indicateur des biomarqueurs
+      is.na(ha_resultat)        ~ "mesure non réalisée",  # sélectionné mais absent du fichier
+      ha_resultat != 1          ~ "mesure non réalisée",  # indique le résultat de la tentative
+      is.na(ha53)               ~ "non réponse",          # mesure déclarée faite, valeur vide
+      ha53 < 30 | ha53 > 200    ~ "invalide",             # hors 3,0 - 20,0 g/dl
+      TRUE                      ~ "observé"
+    ),
+    hb_gdl = ifelse(statut_hb == "observé", ha53 / 10, NA),
+    
+    anemie = as.integer(ifelse(v213 == 1, hb_gdl < 11, hb_gdl < 12))
+  )
+```
+
+## Niveau d'instruction
+
+```{r a6-instruction}
+View(femmes)
+
+
+Femmes <- Femmes %>%
+  mutate(
+    statut_instruction = case_when(
+      v_resultat != 1          ~ "non réponse totale",     # femme non enquêtée, tout est vide
+      v106 %in% 9              ~ "non réponse partielle",  # code 9 : manquant enregistré
+      is.na(v106)              ~ "non réponse partielle",  # case vide chez une femme enquêtée
+      !(v106 %in% 0:3)         ~ "invalide",
+      TRUE                     ~ "observé"
+    ),
+    instruction = ifelse(statut_instruction == "observé", v106, NA)
+  )
+```
+
+## Statut des visites prénatales
+
+```{r a6-statut-anc}
+derniere_naissance <- derniere_naissance %>%
+  mutate(
+    statut_anc = case_when(
+      bidx != 1                ~ "non applicable",   # m14 n'est demandé que pour bidx = 1
+      is.na(m14)               ~ "non réponse",
+      m14 == 98                ~ "ne sait pas",
+      m14 < 0 | m14 > 30       ~ "invalide",
+      TRUE                     ~ "observé"
+    ),
+    ANC4 = ifelse(statut_anc == "observé", as.integer(m14 >= 4), NA),
+    ANC8 = ifelse(statut_anc == "observé", as.integer(m14 >= 8), NA)
+  )
+```
+
+## Quintile de richesse
+
+```{r a6-quintile}
+Femmes <- Femmes %>%
+  mutate(
+    statut_quintile = case_when(
+      hv015 != 1               ~ "non réponse totale",    # ménage non enquêté
+      is.na(hv270)             ~ "non réponse partielle", # bloc des biens non rempli
+      !(hv270 %in% 1:5)        ~ "invalide",
+      TRUE                     ~ "observé"
+    ),
+    quintile = ifelse(statut_quintile == "observé", hv270, NA)
+  )
+```
+
+## Statut de l'anémie
+
+```{r a6-statut-anemie}
+Femmes <- Femmes %>%
+  mutate(
+    statut_anemie = case_when(
+      statut_hb != "observé"   ~ statut_hb,               # hérite du statut de l'hémoglobine
+      v_resultat != 1          ~ "non réponse totale",
+      !(v213 %in% 0:1)         ~ "non réponse partielle", # grossesse inconnue
+      TRUE                     ~ "observé"
+    ),
+    anemie = ifelse(statut_anemie == "observé",
+                    as.integer(ifelse(v213 == 1, hb_gdl < 11, hb_gdl < 12)), NA)
+  )
+```
+
+
+# Partie B : détection et caractérisation des valeurs 
+manquantes 
+ 
+B1: Fixer le dénominateur de chaque indicateur et calculer ensuite le taux de manque de chaque variable. 
+```{r}
+naiss_poids = naissances_unique %>%
+  semi_join(femmes, by = "caseid") %>%        # on retire les orphelines
+  mutate(m19 = as.numeric(m19),
+         poids_exploi = case_when(
+           m19 == 9996 ~ "non pesé",
+           m19 == 9998 ~ "ne sait pas",
+           is.na(m19)  ~ "non réponse",
+           m19 < 500 | m19 > 6000 ~ "invalide",
+           TRUE ~ "observé"))
+
+
+elig_femme = Femmes                                 # toutes les femmes
+elig_instr = Femmes %>% filter(v_resultat == 1)     # femmes enquêtées
+elig_anc   = derniere_naissance                     # dernières naissances
+elig_poids = naiss_poids                            # toutes les naissances
+elig_hb    = Femmes %>% filter(hv027 == 1)          # ménages sélectionnés
+elig_quint = menages_unique %>% filter(hv015 == 1)  # ménages enquêtés
+
+b1 = data.frame(
+  variable  = c("Entretien femme", "Instruction", "Visites prénatales",
+                "Poids de naissance", "Hémoglobine", "Quintile"),
+  eligibles = c(nrow(elig_femme), nrow(elig_instr), nrow(elig_anc),
+                nrow(elig_poids), nrow(elig_hb), nrow(elig_quint)),
+  manquants = c(
+    sum(elig_femme$v_resultat != 1),
+    sum(elig_instr$statut_instruction == "non réponse partielle"),
+    sum(elig_anc$statut_anc %in% c("non réponse", "ne sait pas")),
+    sum(elig_poids$poids_exploi %in% c("non pesé", "ne sait pas", "non réponse")),
+    sum(elig_hb$statut_hb %in% c("mesure non réalisée", "non réponse")),
+    sum(is.na(elig_quint$hv270))))
+
+b1$taux = round(b1$manquants / b1$eligibles * 100, 1)
+b1
+
+```
+Le poids de naissance est la variable la plus touchée : 53,5% des naissances des cinq dernières années (2 026 sur 3 788) n'ont pas de poids exploitable. L'hémoglobine vient ensuite (25,3%), puis les visites prénatales (11,2%) et la non-réponse totale des femmes (10,2%). Le quintile (4,1%) et l'instruction (2,2%) sont peu touchés. 
+
+B2. Distinguer les types d'absence. Classer chaque cellule vide ou codée selon sa nature : 
+• non-réponse totale d'une unité : ménage ou femme absent ou ayant refusé l'entretien ; 
+• non-réponse partielle à une question : code 9 pour l'instruction, section non remplie ; 
+• réponse « ne sait pas » : codes 98 et 9998 ; 
+• mesure non réalisée : enfant non pesé, femme absente ou ayant refusé la mesure d'hémoglobine ; 
+• question non applicable : visites prénatales des naissances antérieures ; 
+• absence prévue par le protocole : hémoglobine des femmes des ménages non sélectionnés ; 
+• valeur invalide : poids de naissance ou taux d'hémoglobine impossibles, âges hors du champ. 
+Pour chacun de ces types, indiquer s'il relève d'un traitement des données manquantes, d'une correction 
+d'erreur ou d'aucun traitement.
+```{r}
+b2 = data.frame(
+  type = c("Non-réponse totale", "Non-réponse totale",
+           "Non-réponse partielle", "Non-réponse partielle",
+           "Ne sait pas", "Ne sait pas",
+           "Mesure non réalisée", "Mesure non réalisée",
+           "Non applicable", "Prévu par le protocole",
+           "Valeur invalide", "Valeur invalide", "Valeur invalide"),
+  cas = c("Femme absente ou refus", "Ménage non enquêté",
+          "Instruction (code 9 ou vide)", "Quintile vide",
+          "Visites prénatales (98)", "Poids de naissance (9998)",
+          "Enfant non pesé (9996)", "Hémoglobine non mesurée",
+          "Visites des naissances bidx > 1", "Hémoglobine, ménage non sélectionné",
+          "Poids hors 500-6000 g", "Hémoglobine hors 3-20 g/dl", "Âge hors 15-49 ans"),
+  n = c(sum(Femmes$v_resultat != 1),
+        sum(menages_unique$hv015 != 1),
+        sum(Femmes$statut_instruction == "non réponse partielle", na.rm = TRUE),
+        sum(is.na(elig_quint$hv270)),
+        sum(derniere_naissance$statut_anc == "ne sait pas"),
+        sum(naiss_poids$poids_exploi == "ne sait pas"),
+        sum(naiss_poids$poids_exploi == "non pesé"),
+        sum(Femmes$statut_hb == "mesure non réalisée"),
+        sum(naiss_poids$bidx != "1"),
+        sum(Femmes$hv027 != 1),
+        sum(naiss_poids$poids_exploi == "invalide"),
+        sum(Femmes$statut_hb == "invalide"),
+        nrow(ages_incomp)))
+b2
+b2$decision = c("traiter (poids)", "traiter (poids)",
+                "traiter (imputation)", "traiter (imputation)",
+                "traiter, à part", "traiter, à part",
+                "traiter", "traiter",
+                "aucun traitement", "aucun traitement",
+                "corriger l'erreur", "corriger l'erreur", "corriger l'erreur")
+b2
+```
+B3. Décrire les motifs d'absence. Représenter la structure des manques dans la base « dernière naissance 
+» avec une matrice de manques et un graphique des combinaisons. Repérer les variables qui manquent 
+ensemble et les observations les plus incomplètes. 
+```{r}
+library(naniar)
+
+db3 = derniere_naissance %>%
+  left_join(Femmes %>% select(caseid, instruction, quintile, hb_gdl), by = "caseid") %>%
+  transmute(ANC4, poids_naiss,
+            taille_m18 = ifelse(as.numeric(m18) == 8, NA, as.numeric(m18)),
+            instruction, quintile, hb_gdl)
+
+nrow(db3)    
+miss_var_summary(db3)    
+vis_miss(db3)            
+gg_miss_upset(db3, nsets = 6)
+db3$n_manq = rowSums(is.na(db3))     
+table(db3$n_manq)                    
+```
+B4. Croiser les absences avec les variables de collecte et de structure. Calculer les taux de manque par 
+équipe, par région, par milieu de résidence et par quintile de richesse. Deux types d'absence au moins se 
+concentrent dans un petit nombre d'équipes : les identifier, formuler une hypothèse sur leur origine et 
+indiquer quelles vérifications mèneraient à une récupération plutôt qu'à une imputation. 
+```{r}
+naiss_p = naiss_poids %>%
+  left_join(Femmes %>% select(caseid, equipe, v024, v025, hv270), by = "caseid")
+
+quint_p = elig_quint %>%
+  left_join(grappes %>% select(v001, equipe, v024, v025), by = "v001")
+
+nrow(naiss_p) == nrow(naiss_poids)    # doit afficher TRUE
+nrow(quint_p) == nrow(elig_quint)     # doit afficher TRUE
+
+
+t_poids = naiss_p %>% group_by(equipe) %>%
+  summarise(non_pese = round(mean(poids_exploi == "non pesé") * 100, 1))
+
+t_anc = derniere_naissance %>% group_by(equipe) %>%
+  summarise(anc_manquant = round(mean(statut_anc %in% c("non réponse", "ne sait pas")) * 100, 1))
+
+t_instr = elig_instr %>% group_by(equipe) %>%
+  summarise(instr_manquante = round(mean(statut_instruction == "non réponse partielle") * 100, 1))
+
+t_hb = elig_hb %>% group_by(equipe) %>%
+  summarise(hb_manquante = round(mean(statut_hb == "mesure non réalisée") * 100, 1))
+
+t_quint = quint_p %>% group_by(equipe) %>%
+  summarise(quintile_manquant = round(mean(is.na(hv270)) * 100, 1))
+tab_equipe = t_poids %>%
+  left_join(t_anc, by = "equipe") %>%
+  left_join(t_instr, by = "equipe") %>%
+  left_join(t_hb, by = "equipe") %>%
+  left_join(t_quint, by = "equipe")
+tab_equipe
+tab_equipe %>% arrange(desc(anc_manquant))
+tab_equipe %>% arrange(desc(quintile_manquant))
+```
+B5. Examiner la qualité des valeurs observées. Comparer la distribution des poids de naissance selon leur 
+source, carnet ou déclaration. Mesurer la part des poids déclarés qui sont des multiples de 500 grammes 
+et discuter ce que cette attraction implique pour l'estimation du faible poids de naissance.
+```{r}
+library(dplyr); library(naniar); library(ggplot2)
+
+obs = naiss_poids %>%
+  filter(poids_exploi == "observé") %>%
+  mutate(source = factor(m19a, levels = 1:2, labels = c("carnet", "mémoire")))
+table(obs$source, useNA = "ifany")
+
+obs %>% group_by(source) %>%
+  summarise(n = n(), moyenne = round(mean(m19)),
+            mediane = median(m19), ecart_type = round(sd(m19)))
+
+obs %>% group_by(source) %>%
+  summarise(pct_mult500 = round(mean(m19 %% 500 == 0) * 100, 1),
+            pct_2500 = round(mean(m19 == 2500) * 100, 1))
+
+obs %>% group_by(source) %>%
+  summarise(faible_strict = round(mean(m19 < 2500) * 100, 1),
+            faible_large = round(mean(m19 <= 2500) * 100, 1))
+
+ggplot(obs, aes(m19, fill = source)) +
+  geom_histogram(binwidth = 100, position = "identity", alpha = 0.5) +
+  geom_vline(xintercept = 2500, linetype = "dashed") +
+  labs(x = "Poids de naissance (g)", y = "Effectif")
+```
+
+Partie C : diagnostic des mécanismes MCAR, MAR et 
+MNAR 
+C1. La non-réponse totale des femmes. Les femmes non enquêtées n'ont aucune réponse individuelle, 
+mais leur âge figure dans la grille des membres et les caractéristiques de leur ménage et de leur grappe 
+sont connues. Comparer femmes enquêtées et non enquêtées selon l'âge, le milieu, la région et le quintile 
+de richesse, puis estimer un modèle logistique de la probabilité de réponse. Comparer le poids femme 
+v005 et le poids ménage hv005 dans chaque strate et expliquer la correction déjà intégrée aux poids. 
+
+```{r}
+library(dplyr)
+c1 = Femmes %>%
+  left_join(ages %>% select(caseid, age_grille = hv105), by = "caseid") %>%
+  mutate(repondu = as.integer(v_resultat == 1),
+         groupe_age = cut(age_grille, breaks = c(14, 19, 24, 29, 34, 39, 44, 49),
+                          labels = c("15-19", "20-24", "25-29", "30-34", "35-39", "40-44", "45-49")),
+         milieu = factor(v025, levels = 1:2, labels = c("urbain", "rural")),
+         region = factor(v024),
+         quintile_f = factor(ifelse(is.na(hv270), "manquant", as.character(hv270))))
+nrow(c1) == nrow(Femmes)     
+
+# 1) Taux d'enquête par groupe
+c1 %>% group_by(groupe_age) %>% summarise(n = n(), pct_enquetees = round(mean(repondu) * 100, 1))
+c1 %>% group_by(milieu)     %>% summarise(n = n(), pct_enquetees = round(mean(repondu) * 100, 1))
+c1 %>% group_by(region)     %>% summarise(n = n(), pct_enquetees = round(mean(repondu) * 100, 1))
+c1 %>% group_by(quintile_f) %>% summarise(n = n(), pct_enquetees = round(mean(repondu) * 100, 1))
+
+# 2) Test du χ² (p < 0,05 : le taux d'enquête diffère selon le groupe)
+chisq.test(table(c1$groupe_age, c1$repondu))
+chisq.test(table(c1$milieu, c1$repondu))
+chisq.test(table(c1$region, c1$repondu))
+chisq.test(table(c1$quintile_f, c1$repondu))
+
+# 3) Modèle logistique de la probabilité de réponse
+m_rep = glm(repondu ~ groupe_age + milieu + region + quintile_f,
+            data = c1, family = binomial)
+summary(m_rep)
+round(exp(coef(m_rep)), 2)     
+
+# 4) Poids femme (v005) vs poids ménage (hv005), par strate
+poids_strate = c1 %>% group_by(v022) %>%
+  summarise(taux_rep = mean(repondu),
+            poids_f  = mean(v005[repondu == 1]) / 1e6,
+            poids_m  = mean(hv005[repondu == 1]) / 1e6,
+            ratio    = poids_f / poids_m,
+            inv_taux = 1 / taux_rep)
+poids_strate
+cor(poids_strate$ratio, poids_strate$inv_taux)
+```
+C2. Le poids de naissance. Comparer la proportion d'enfants non pesés selon le lieu d'accouchement, le 
+milieu, la richesse et l'instruction de la mère. Estimer un modèle de la probabilité d'être pesé. Montrer que 
+la taille perçue à la naissance (m18), observée pour presque tous les enfants, est liée au poids lorsque celui
+ci est connu, et expliquer pourquoi elle constitue une variable auxiliaire précieuse. Discuter enfin le 
+mécanisme : si les enfants non pesés naissent surtout à domicile et si les naissances à domicile diffèrent 
+des autres, que vaut l'estimation du faible poids de naissance calculée sur les seuls enfants pesés ? 
+```{r}
+library(dplyr)
+
+## ---------- C2 : poids de naissance ----------
+c2 = naiss_poids %>%
+  filter(poids_exploi %in% c("non pesé", "observé")) %>%
+  left_join(Femmes %>% select(caseid, v025, hv270, instruction), by = "caseid") %>%
+  mutate(pese = as.integer(poids_exploi == "observé"),
+         lieu = factor(as.numeric(m15), levels = 0:2, labels = c("domicile", "public", "privé")),
+         milieu = factor(v025, levels = 1:2, labels = c("urbain", "rural")),
+         quintile_f = factor(ifelse(is.na(hv270), "manquant", as.character(hv270))),
+         instr_f = factor(ifelse(is.na(instruction), "manquant", as.character(instruction))))
+nrow(c2)
+
+# 1) Part d'enfants non pesés selon le lieu, le milieu, la richesse, l'instruction
+c2 %>% group_by(lieu)       %>% summarise(n = n(), pct_non_pese = round(mean(pese == 0) * 100, 1))
+c2 %>% group_by(milieu)     %>% summarise(n = n(), pct_non_pese = round(mean(pese == 0) * 100, 1))
+c2 %>% group_by(quintile_f) %>% summarise(n = n(), pct_non_pese = round(mean(pese == 0) * 100, 1))
+c2 %>% group_by(instr_f)    %>% summarise(n = n(), pct_non_pese = round(mean(pese == 0) * 100, 1))
+
+# 2) Modèle de la probabilité d'être pesé
+m_pese = glm(pese ~ lieu + milieu + quintile_f + instr_f, data = c2, family = binomial)
+summary(m_pese)
+round(exp(coef(m_pese)), 2)     
+
+# 3) La taille perçue m18 (1 = très gros ... 5 = très petit ; 8 = ne sait pas)
+naiss18 = naiss_poids %>% mutate(m18 = as.numeric(m18))
+mean(naiss18$m18 %in% 1:5) * 100                  
+mean(naiss18$poids_exploi == "observé") * 100     
+
+obs18 = naiss18 %>% filter(poids_exploi == "observé", m18 %in% 1:5)
+obs18 %>% group_by(m18) %>%
+  summarise(n = n(), poids_moyen = round(mean(m19)),
+            pct_faible = round(mean(m19 < 2500) * 100, 1))
+cor(obs18$m18, obs18$m19, method = "spearman")        
+summary(lm(m19 ~ factor(m18), data = obs18))$r.squared   
+
+# m18 diffère-t-elle entre pesés et non pesés ?
+c2 %>% mutate(m18 = as.numeric(m18)) %>% filter(m18 %in% 1:5) %>%
+  count(pese, m18) %>% group_by(pese) %>% mutate(pct = round(n / sum(n) * 100, 1))
+
+# 4) Faible poids : estimation naïve (pesés seulement) vs standardisée sur le lieu d'accouchement
+obs_l = c2 %>% filter(poids_exploi == "observé", !is.na(lieu))
+faible_lieu = obs_l %>% group_by(lieu) %>% summarise(faible = mean(m19 < 2500), n_obs = n())
+part_lieu = c2 %>% filter(!is.na(lieu)) %>% count(lieu) %>% mutate(part = n / sum(n))
+faible_lieu
+part_lieu
+c(naif = mean(obs_l$m19 < 2500),
+  standardise = sum(faible_lieu$faible * part_lieu$part[match(faible_lieu$lieu, part_lieu$lieu)]))
+```
+C3. Les visites prénatales. Décrire le profil des femmes ayant répondu « ne sait pas » et celui des femmes 
+dont la réponse est vide. Les deux groupes relèvent-ils du même mécanisme ? Argumenter l'hypothèse 
+selon laquelle les femmes ayant eu peu de visites sont plus enclines à ne pas se souvenir de leur nombre, 
+et indiquer quel serait alors le sens du biais sur ANC4.
+```{r}
+library(dplyr); library(tidyr)
+
+## ---------- C3 : visites prénatales ----------
+c3 = derniere_naissance %>%
+  left_join(Femmes %>% select(caseid, instruction), by = "caseid") %>%
+  filter(statut_anc %in% c("observé", "ne sait pas", "non réponse")) %>%
+  mutate(milieu = factor(v025, levels = 1:2, labels = c("urbain", "rural")),
+         lieu = factor(as.numeric(m15), levels = 0:2, labels = c("domicile", "public", "privé")),
+         quintile_f = factor(ifelse(is.na(hv270), "manquant", as.character(hv270))),
+         instr_f = factor(ifelse(is.na(instruction), "manquant", as.character(instruction))))
+table(c3$statut_anc)
+
+# 1) Profil de chaque groupe 
+profil3 = function(v) c3 %>% count(statut_anc, {{ v }}) %>%
+  group_by(statut_anc) %>% mutate(pct = round(n / sum(n) * 100, 1)) %>%
+  select(-n) %>% pivot_wider(names_from = statut_anc, values_from = pct)
+profil3(milieu)
+profil3(lieu)
+profil3(quintile_f)
+profil3(instr_f)
+
+c3 %>% group_by(statut_anc) %>%
+  summarise(age_moyen = round(mean(as.numeric(v012), na.rm = TRUE), 1),
+            parite_moyenne = round(mean(as.numeric(v201), na.rm = TRUE), 1))
+
+# 2) Les réponses vides se concentrent-elles dans certaines équipes ?
+c3 %>% group_by(equipe) %>%
+  summarise(n = n(),
+            pct_vide = round(mean(statut_anc == "non réponse") * 100, 1),
+            pct_nsp  = round(mean(statut_anc == "ne sait pas") * 100, 1)) %>%
+  arrange(desc(pct_vide))
+
+# 3) Bornes sur ANC4 : que devient la proportion selon le comportement des inconnus ?
+n1    = sum(c3$ANC4 == 1, na.rm = TRUE)      # observées avec >= 4 visites
+n_a   = sum(c3$statut_anc == "observé")      # observées
+n_nsp = sum(c3$statut_anc == "ne sait pas")
+n_vid = sum(c3$statut_anc == "non réponse")
+
+
+f = function(inc, q) round((n1 + q * inc) / (n_a + inc) * 100, 1)
+
+data.frame(
+  scenario = c("Cas disponibles (on ignore les inconnus)",
+               "NSP : tous < 4 visites", "NSP : 25 % >= 4", "NSP : 50 % >= 4", "NSP : tous >= 4",
+               "NSP + vides : tous < 4", "NSP + vides : tous >= 4"),
+  anc4_pct = c(f(0, 0), f(n_nsp, 0), f(n_nsp, .25), f(n_nsp, .5), f(n_nsp, 1),
+               f(n_nsp + n_vid, 0), f(n_nsp + n_vid, 1)))
+```
+
+C4. L'hémoglobine. Distinguer trois sources d'absence : le ménage n'était pas sélectionné, la femme était 
+absente, la femme a refusé la mesure. Expliquer pourquoi la première est sans conséquence sur le biais. 
+Comparer ensuite les taux d'absence et de refus selon le milieu, la région, l'activité et la richesse. Discuter 
+la plausibilité d'un refus plus fréquent chez les femmes anémiées, par exemple fatiguées ou inquiètes, et 
+ses conséquences sur la prévalence estimée de l'anémie. 
+
+
+```{r}
+library(dplyr)
+
+## ---------- C4 : hémoglobine ----------
+c4 = Femmes %>%
+  mutate(source_hb = case_when(
+           hv027 != 1         ~ "ménage non sélectionné",
+           is.na(ha_resultat) ~ "absente du fichier",
+           ha_resultat == 1   ~ "mesurée",
+           ha_resultat == 2   ~ "femme absente",
+           ha_resultat == 3   ~ "refus",
+           TRUE               ~ "autre"),
+         quintile_f = factor(ifelse(is.na(hv270), "manquant", as.character(hv270))))
+c4 %>% count(source_hb) %>% mutate(pct = round(n / sum(n) * 100, 1))
+
+# 1) La sélection suit-elle la parité du numéro de ménage ? (sous-échantillon aléatoire)
+table(selectionne = Femmes$hv027, hv002_pair = as.integer(Femmes$hv002) %% 2 == 0)
+
+# 2) Absence et refus parmi les femmes des ménages SÉLECTIONNÉS seulement
+c4s = c4 %>% filter(hv027 == 1) %>%
+  mutate(absente = source_hb == "femme absente",
+         refus   = source_hb == "refus")
+
+taux_c4 = function(g) c4s %>% group_by(across(all_of(g))) %>%
+  summarise(n = n(),
+            pct_absente = round(mean(absente) * 100, 1),
+            pct_refus   = round(mean(refus) * 100, 1), .groups = "drop")
+taux_c4("v025")
+taux_c4("v024")
+taux_c4("quintile_f")
+```
+C5. Le quintile de richesse. Le quintile manque lorsque le bloc des biens n'a pas été rempli. Montrer que 
+ces absences dépendent fortement de l'équipe de collecte, puis discuter si ce mécanisme est plutôt MCAR 
+ou MAR, et s'il menace l'estimation des inégalités de recours aux soins. 
+```{r}
+library(dplyr)
+
+## ---------- C5 : quintile de richesse ----------
+c5 = menages_unique %>%
+  filter(hv015 == 1) %>%
+  left_join(grappes %>% select(v001, v022, v024, v025, equipe), by = "v001") %>%
+  mutate(manq_q = as.integer(is.na(hv270)))      
+nrow(c5)
+
+# 1) Taux de manque par équipe + test du χ²
+tab_eq = c5 %>% group_by(equipe) %>%
+  summarise(n = n(),
+            pct_manq = round(mean(manq_q) * 100, 1),
+            pct_rural = round(mean(v025 == 2) * 100, 1),
+            n_regions = n_distinct(v024), .groups = "drop") %>%
+  arrange(desc(pct_manq))
+tab_eq
+chisq.test(table(c5$equipe, c5$manq_q))
+
+# Graphique : taux de manque par équipe
+library(ggplot2)
+ggplot(tab_eq, aes(reorder(factor(equipe), pct_manq), pct_manq)) +
+  geom_col() + coord_flip() +
+  labs(x = "Équipe", y = "% de ménages sans quintile")
+
+# 2) Le manque porte-t-il sur des grappes ENTIÈRES ? 
+c5 %>% group_by(v001, equipe) %>%
+  summarise(n = n(), manq = sum(manq_q), .groups = "drop") %>%
+  mutate(grappe_entiere = manq == n) %>%
+  filter(manq > 0) %>%
+  count(equipe, grappe_entiere)
+
+# 3) Les caractéristiques observées (sans l'équipe) expliquent-elles le manque ?
+m_q = glm(manq_q ~ factor(v025) + factor(v024), data = c5, family = binomial)
+summary(m_q)
+
+# 4) Ajouter l'équipe améliore-t-il nettement le modèle ?
+m_q_eq = update(m_q, . ~ . + factor(equipe))
+anova(m_q, m_q_eq, test = "Chisq")
+```
+
+
+
+
+
+C6. Tests formels. Appliquer le test de Little aux variables quantitatives de la base « dernière naissance ». 
+Interpréter le résultat avec prudence : que signifie un rejet de l'hypothèse MCAR, et que ne permet-il pas 
+de conclure ?
+```{r}
+library(dplyr); library(naniar)
+
+## ---------- C6 : test de Little ----------
+
+# Variables quantitatives de la base dernière naissance
+db6 = derniere_naissance %>%
+  transmute(poids_naiss = as.numeric(poids_naiss),
+            visites     = ifelse(as.numeric(m14) == 98, NA, as.numeric(m14)),  
+            age_mere    = as.numeric(v012),
+            parite      = as.numeric(v201),
+            distance    = as.numeric(distance_cs_km))
+
+colSums(is.na(db6))      
+
+# H0 : les données sont MCAR
+mcar_test(db6)
+```
+
+#Partie D : application des méthodes de traitement 
+
+
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+#D0 : Consolidation de la base dernière naissance----
+
+base_dn <- derniere_naissance %>%
+  left_join(
+    Femmes %>% select(caseid, instruction, statut_instruction,
+                      quintile, statut_quintile,
+                      hb_gdl, statut_hb, anemie, statut_anemie),
+    by = "caseid"
+  ) %>%
+  mutate(
+    # Variables explicatives du modèle de référence
+    instruction_f = factor(instruction, levels = 0:3,
+                           labels = c("Aucun", "Primaire", "Secondaire", "Supérieur")),
+    milieu_f      = factor(as.numeric(v025), levels = 1:2,
+                           labels = c("Urbain", "Rural")),
+    quintile_f    = factor(quintile, levels = 1:5,
+                           labels = c("Q1 (Plus pauvre)", "Q2", "Q3", "Q4", "Q5 (Plus riche)")),
+    distance_cs   = as.numeric(distance_cs_km),
+    age_mere      = as.numeric(v012),
+    parite        = as.numeric(v201),
+    
+    # Variables auxiliaires (utiles pour les méthodes 6 à 10)
+    taille_m18    = ifelse(as.numeric(m18) %in% 1:5, as.numeric(m18), NA_real_),
+    taille_f      = factor(taille_m18, levels = 1:5,
+                           labels = c("Très gros", "Plus gros que moyenne",
+                                      "Moyenne", "Plus petit que moyenne", "Très petit")),
+    lieu_f        = factor(as.numeric(m15), levels = 0:2,
+                           labels = c("Domicile", "Public", "Privé")),
+    sexe_f        = factor(as.numeric(b4), levels = 1:2,
+                           labels = c("Masculin", "Féminin")),
+    rang_naiss    = as.numeric(bord),
+    poids_sond    = as.numeric(v005) / 1e6
+  )
+
+stopifnot(nrow(base_dn) == nrow(derniere_naissance))
+```
+
+
+```{r}
+## ---------- Méthode 1 : Suppression des cas incomplets ----------
+vars_mod <- c("ANC4", "instruction_f", "milieu_f", "quintile_f",
+              "distance_cs", "age_mere", "parite")
+
+# 1) Taux de manque par variable du modèle dans base_dn
+colSums(is.na(base_dn[, vars_mod]))
+
+# 2) Sous-échantillon des cas complets
+base_cc <- base_dn %>%
+  mutate(complet = complete.cases(across(all_of(vars_mod))))
+
+n_tot <- nrow(base_cc)
+n_cc  <- sum(base_cc$complet)
+cat("Effectif initial :", n_tot, "| Cas complets :", n_cc,
+    "| Perte :", n_tot - n_cc, "(", round((1 - n_cc / n_tot) * 100, 1), "%)\n")
+
+# 3) Estimation du modèle logistique de référence (non pondéré)
+mod_m1 <- glm(ANC4 ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+              data = base_cc %>% filter(complet),
+              family = binomial)
+summary(mod_m1)
+round(exp(cbind(OR = coef(mod_m1), confint.default(mod_m1))), 2)
+
+# 4) Comparaison du profil des conservées vs exclues
+base_cc %>%
+  group_by(complet) %>%
+  summarise(
+    n             = n(),
+    pct_rural     = round(mean(milieu_f == "Rural", na.rm = TRUE) * 100, 1),
+    pct_aucun_ins = round(mean(instruction == 0, na.rm = TRUE) * 100, 1),
+    pct_q1_q2     = round(mean(quintile %in% 1:2, na.rm = TRUE) * 100, 1),
+    pct_domicile  = round(mean(lieu_f == "Domicile", na.rm = TRUE) * 100, 1),
+    dist_moy_km   = round(mean(distance_cs, na.rm = TRUE), 1),
+    age_moyen     = round(mean(age_mere, na.rm = TRUE), 1),
+    parite_moy    = round(mean(parite, na.rm = TRUE), 1)
+  )
+
+# 5) Déséquilibre entre strates (v022) et entre grappes (v001)
+deseq_strate <- base_cc %>%
+  group_by(v022) %>%
+  summarise(n_init = n(), n_rest = sum(complet),
+            pct_perte = round((1 - n_rest / n_init) * 100, 1), .groups = "drop") %>%
+  arrange(desc(pct_perte))
+head(deseq_strate, 10)
+
+deseq_grappe <- base_cc %>%
+  group_by(v001) %>%
+  summarise(n_init = n(), n_rest = sum(complet),
+            pct_perte = round((1 - n_rest / n_init) * 100, 1), .groups = "drop")
+summary(deseq_grappe$pct_perte)
+cat("Nombre de grappes totalement vidées :", sum(deseq_grappe$n_rest == 0),
+    "sur", nrow(deseq_grappe), "\n")
+
+```
+
+```{r}
+## ---------- Méthode 2 : Analyse des cas disponibles ----------
+# ANC4 : dernières naissances avec visites connues (base_dn)
+# Faible poids : dernières naissances pesées (et rappel sur l'ensemble des naissances naiss_poids)
+# Anémie : femmes des ménages sélectionnés (hv027 == 1) avec mesure valide
+
+m2_resume <- data.frame(
+  indicateur = c("ANC4 (dernière naissance)",
+                 "Faible poids < 2500g (dernière naissance)",
+                 "Faible poids < 2500g (toutes naissances 5 ans)",
+                 "Anémie (femmes ménages sélectionnés)"),
+  population_cible = c(nrow(base_dn),
+                       nrow(base_dn),
+                       nrow(naiss_poids),
+                       sum(Femmes$hv027 == 1, na.rm = TRUE)),
+  cas_disponibles = c(sum(!is.na(base_dn$ANC4)),
+                      sum(!is.na(base_dn$faible_poids)),
+                      sum(!is.na(naiss_poids$faible_poids)),
+                      sum(!is.na(Femmes$anemie))),
+  estimation_pct = round(c(
+    mean(base_dn$ANC4, na.rm = TRUE) * 100,
+    mean(base_dn$faible_poids, na.rm = TRUE) * 100,
+    mean(naiss_poids$faible_poids, na.rm = TRUE) * 100,
+    mean(Femmes$anemie, na.rm = TRUE) * 100
+  ), 2)
+)
+m2_resume$taux_perte_pct <- round((1 - m2_resume$cas_disponibles / m2_resume$population_cible) * 100, 1)
+m2_resume
+```
+
+```{r}
+## ---------- Méthodes 3 & 4 : Imputation par la moyenne et par la médiane ----------
+moy_poids <- mean(base_dn$poids_naiss, na.rm = TRUE)
+med_poids <- median(base_dn$poids_naiss, na.rm = TRUE)
+
+base_dn <- base_dn %>%
+  mutate(
+    poids_imp_moy = ifelse(is.na(poids_naiss), moy_poids, poids_naiss),
+    fp_imp_moy    = as.integer(poids_imp_moy < 2500),
+    poids_imp_med = ifelse(is.na(poids_naiss), med_poids, poids_naiss),
+    fp_imp_med    = as.integer(poids_imp_med < 2500)
+  )
+
+comp_m3_m4 <- data.frame(
+  methode = c("Observé (cas disponibles)",
+              "Méthode 3 : Imputation par la moyenne",
+              "Méthode 4 : Imputation par la médiane"),
+  n = c(sum(!is.na(base_dn$poids_naiss)), nrow(base_dn), nrow(base_dn)),
+  moyenne_g = round(c(mean(base_dn$poids_naiss, na.rm = TRUE),
+                      mean(base_dn$poids_imp_moy),
+                      mean(base_dn$poids_imp_med)), 1),
+  mediane_g = round(c(median(base_dn$poids_naiss, na.rm = TRUE),
+                      median(base_dn$poids_imp_moy),
+                      median(base_dn$poids_imp_med)), 1),
+  ecart_type_g = round(c(sd(base_dn$poids_naiss, na.rm = TRUE),
+                         sd(base_dn$poids_imp_moy),
+                         sd(base_dn$poids_imp_med)), 1),
+  faible_poids_pct = round(c(mean(base_dn$faible_poids, na.rm = TRUE) * 100,
+                             mean(base_dn$fp_imp_moy) * 100,
+                             mean(base_dn$fp_imp_med) * 100), 2)
+)
+comp_m3_m4
+
+# Graphique comparatif des distributions (observés vs moyenne vs médiane)
+df_plot_m34 <- bind_rows(
+  data.frame(methode = "1. Observés", poids = na.omit(base_dn$poids_naiss)),
+  data.frame(methode = "2. Imputation moyenne", poids = base_dn$poids_imp_moy),
+  data.frame(methode = "3. Imputation médiane", poids = base_dn$poids_imp_med)
+)
+
+ggplot(df_plot_m34, aes(x = poids, fill = methode, color = methode)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 100,
+                 position = "identity", alpha = 0.25) +
+  geom_density(linewidth = 0.9, fill = NA) +
+  geom_vline(xintercept = 2500, linetype = "dashed", color = "black") +
+  labs(title = "Distribution du poids de naissance : observés vs moyenne vs médiane",
+       x = "Poids de naissance (en grammes)",
+       y = "Densité",
+       fill = "Distribution", color = "Distribution") +
+  theme_minimal()
+```
+
+```{r}
+## ---------- Méthode 5 : Imputation par le mode ----------
+calc_mode <- function(x) {
+  ux <- na.omit(x)
+  tab <- table(ux)
+  names(tab)[which.max(tab)]
+}
+
+# Détermination des modes sur base_dn
+mode_instr <- as.numeric(calc_mode(base_dn$instruction))
+mode_quint <- as.numeric(calc_mode(base_dn$quintile))
+
+cat("Mode instruction :", mode_instr, "| Mode quintile :", mode_quint, "\n")
+
+base_dn <- base_dn %>%
+  mutate(
+    instr_imp_mode = ifelse(is.na(instruction), mode_instr, instruction),
+    instr_imp_mode_f = factor(instr_imp_mode, levels = 0:3,
+                              labels = c("Aucun", "Primaire", "Secondaire", "Supérieur")),
+    quint_imp_mode = ifelse(is.na(quintile), mode_quint, quintile),
+    quint_imp_mode_f = factor(quint_imp_mode, levels = 1:5,
+                              labels = c("Q1 (Plus pauvre)", "Q2", "Q3", "Q4", "Q5 (Plus riche)"))
+  )
+
+# Comparaison des répartitions avant / après imputation (instruction)
+comp_m5_instr <- left_join(
+  base_dn %>% filter(!is.na(instruction_f)) %>% count(modalite = instruction_f, name = "n_avant") %>%
+    mutate(pct_avant = round(n_avant / sum(n_avant) * 100, 2)),
+  base_dn %>% count(modalite = instr_imp_mode_f, name = "n_apres") %>%
+    mutate(pct_apres = round(n_apres / sum(n_apres) * 100, 2)),
+  by = "modalite"
+)
+comp_m5_instr
+
+# Comparaison des répartitions avant / après imputation (quintile)
+comp_m5_quint <- left_join(
+  base_dn %>% filter(!is.na(quintile_f)) %>% count(modalite = quintile_f, name = "n_avant") %>%
+    mutate(pct_avant = round(n_avant / sum(n_avant) * 100, 2)),
+  base_dn %>% count(modalite = quint_imp_mode_f, name = "n_apres") %>%
+    mutate(pct_apres = round(n_apres / sum(n_apres) * 100, 2)),
+  by = "modalite"
+)
+comp_m5_quint
+```
+
+```{r}
+## ---------- Méthode 6 : Imputation par groupe ----------
+# 6a) Poids de naissance : médiane par groupe (taille_f x sexe_f x lieu_f)
+# Diagnostic des tailles de cellules observées (seuil minimal fixé à n_min = 5)
+cellules_poids <- base_dn %>%
+  filter(!is.na(poids_naiss)) %>%
+  group_by(taille_f, sexe_f, lieu_f) %>%
+  summarise(n_obs = n(), med_cell = median(poids_naiss), .groups = "drop")
+
+cat("Nombre total de cellules observées :", nrow(cellules_poids), "\n")
+cat("Cellules trop petites (n_obs < 5) :\n")
+print(cellules_poids %>% filter(n_obs < 5))
+
+# Tables de repli hiérarchiques :
+# Niveau 1 : taille_f + sexe_f + lieu_f (si n_obs >= 5)
+# Niveau 2 : taille_f + lieu_f (si n_obs >= 5)
+# Niveau 3 : lieu_f seul
+# Niveau 4 : médiane globale (si lieu_f ou taille_f manquant)
+rep_niv1 <- cellules_poids %>% filter(n_obs >= 5) %>% select(taille_f, sexe_f, lieu_f, med_n1 = med_cell)
+rep_niv2 <- base_dn %>% filter(!is.na(poids_naiss), !is.na(taille_f), !is.na(lieu_f)) %>%
+  group_by(taille_f, lieu_f) %>%
+  summarise(n2 = n(), med_n2 = median(poids_naiss), .groups = "drop") %>%
+  filter(n2 >= 5)
+rep_niv3 <- base_dn %>% filter(!is.na(poids_naiss), !is.na(lieu_f)) %>%
+  group_by(lieu_f) %>%
+  summarise(med_n3 = median(poids_naiss), .groups = "drop")
+med_glob <- median(base_dn$poids_naiss, na.rm = TRUE)
+
+base_dn <- base_dn %>%
+  left_join(rep_niv1, by = c("taille_f", "sexe_f", "lieu_f")) %>%
+  left_join(rep_niv2 %>% select(taille_f, lieu_f, med_n2), by = c("taille_f", "lieu_f")) %>%
+  left_join(rep_niv3, by = "lieu_f") %>%
+  mutate(
+    source_imp_m6 = case_when(
+      !is.na(poids_naiss) ~ "Observé",
+      !is.na(med_n1)      ~ "Niveau 1 (taille x sexe x lieu)",
+      !is.na(med_n2)      ~ "Repli Niv. 2 (taille x lieu)",
+      !is.na(med_n3)      ~ "Repli Niv. 3 (lieu seul)",
+      TRUE                ~ "Repli Niv. 4 (médiane globale)"
+    ),
+    poids_imp_grp = coalesce(poids_naiss, med_n1, med_n2, med_n3, med_glob),
+    fp_imp_grp    = as.integer(poids_imp_grp < 2500)
+  ) %>%
+  select(-med_n1, -med_n2, -med_n3)
+
+table(base_dn$source_imp_m6)
+
+# 6b) ANC4 : modalité majoritaire par groupe (milieu_f x instruction_f)
+cellules_anc <- base_dn %>%
+  filter(!is.na(ANC4)) %>%
+  group_by(milieu_f, instruction_f) %>%
+  summarise(n_obs = n(),
+            prop_anc4 = round(mean(ANC4) * 100, 1),
+            mode_n1 = as.integer(mean(ANC4) >= 0.5),
+            .groups = "drop")
+print(cellules_anc)
+
+# Repli si instruction_f manquante : mode par milieu_f seul
+rep_anc_milieu <- base_dn %>%
+  filter(!is.na(ANC4)) %>%
+  group_by(milieu_f) %>%
+  summarise(mode_n2 = as.integer(mean(ANC4) >= 0.5), .groups = "drop")
+
+base_dn <- base_dn %>%
+  left_join(cellules_anc %>% select(milieu_f, instruction_f, mode_n1),
+            by = c("milieu_f", "instruction_f")) %>%
+  left_join(rep_anc_milieu, by = "milieu_f") %>%
+  mutate(
+    ANC4_imp_grp = coalesce(ANC4, mode_n1, mode_n2)
+  ) %>%
+  select(-mode_n1, -mode_n2)
+
+# Comparaison des indicateurs avant / après Méthode 6
+c(
+  poids_moy_m6   = round(mean(base_dn$poids_imp_grp), 1),
+  poids_sd_m6    = round(sd(base_dn$poids_imp_grp), 1),
+  fp_pct_m6      = round(mean(base_dn$fp_imp_grp) * 100, 2),
+  anc4_obs_pct   = round(mean(base_dn$ANC4, na.rm = TRUE) * 100, 2),
+  anc4_m6_pct    = round(mean(base_dn$ANC4_imp_grp) * 100, 2)
+)
+
+```
+
+```{r}
+## ---------- Méthode 7 : Imputation par régression ----------
+set.seed(2026)
+
+# 7a) Poids de naissance : régression linéaire
+reg_poids <- lm(poids_naiss ~ taille_f + sexe_f + rang_naiss + lieu_f + quintile_f + instruction_f,
+                data = base_dn)
+summary(reg_poids)
+
+pred_poids <- predict(reg_poids, newdata = base_dn)
+sigma_hat  <- sigma(reg_poids)
+
+# Vérification des poids manquants non imputables à cause d'un prédicteur manquant
+n_miss_poids <- sum(is.na(base_dn$poids_naiss))
+n_imputables <- sum(is.na(base_dn$poids_naiss) & !is.na(pred_poids))
+cat("Poids manquants :", n_miss_poids, "| Imputables par régression complète :", n_imputables,
+    "| Prédicteurs incomplets :", n_miss_poids - n_imputables, "\n")
+
+base_dn <- base_dn %>%
+  mutate(
+    poids_reg_det  = ifelse(is.na(poids_naiss), pred_poids, poids_naiss),
+    poids_reg_stoc = ifelse(is.na(poids_naiss),
+                            pred_poids + rnorm(n(), mean = 0, sd = sigma_hat),
+                            poids_naiss),
+    fp_reg_det     = as.integer(poids_reg_det < 2500),
+    fp_reg_stoc    = as.integer(poids_reg_stoc < 2500)
+  )
+
+comp_m7_poids <- data.frame(
+  methode = c("Observé", "Régression déterministe", "Régression stochastique"),
+  n = c(sum(!is.na(base_dn$poids_naiss)),
+        sum(!is.na(base_dn$poids_reg_det)),
+        sum(!is.na(base_dn$poids_reg_stoc))),
+  moyenne_g = round(c(mean(base_dn$poids_naiss, na.rm = TRUE),
+                      mean(base_dn$poids_reg_det, na.rm = TRUE),
+                      mean(base_dn$poids_reg_stoc, na.rm = TRUE)), 1),
+  ecart_type_g = round(c(sd(base_dn$poids_naiss, na.rm = TRUE),
+                         sd(base_dn$poids_reg_det, na.rm = TRUE),
+                         sd(base_dn$poids_reg_stoc, na.rm = TRUE)), 1),
+  faible_poids_pct = round(c(mean(base_dn$faible_poids, na.rm = TRUE) * 100,
+                             mean(base_dn$fp_reg_det, na.rm = TRUE) * 100,
+                             mean(base_dn$fp_reg_stoc, na.rm = TRUE) * 100), 2)
+)
+comp_m7_poids
+
+# 7b) ANC4 : régression logistique (modalité la plus probable vs tirage Bernoulli)
+reg_anc4 <- glm(ANC4 ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+                data = base_dn, family = binomial)
+
+prob_anc4 <- predict(reg_anc4, newdata = base_dn, type = "response")
+
+base_dn <- base_dn %>%
+  mutate(
+    ANC4_reg_det  = ifelse(is.na(ANC4), as.integer(prob_anc4 >= 0.5), ANC4),
+    ANC4_reg_stoc = ifelse(is.na(ANC4), rbinom(n(), size = 1, prob = prob_anc4), ANC4)
+  )
+
+comp_m7_anc <- data.frame(
+  methode = c("Observé", "Logit déterministe (p >= 0.5)", "Logit stochastique (Bernoulli)"),
+  n = c(sum(!is.na(base_dn$ANC4)),
+        sum(!is.na(base_dn$ANC4_reg_det)),
+        sum(!is.na(base_dn$ANC4_reg_stoc))),
+  anc4_pct = round(c(mean(base_dn$ANC4, na.rm = TRUE) * 100,
+                     mean(base_dn$ANC4_reg_det, na.rm = TRUE) * 100,
+                     mean(base_dn$ANC4_reg_stoc, na.rm = TRUE) * 100), 2)
+)
+comp_m7_anc
+
+```
+
+```{r}
+## ---------- Méthode 8 : k plus proches voisins (quintile de richesse) ----------
+library(cluster)
+
+# 1) Construction de la base ménages enquêtés avec l'instruction maximale des femmes du ménage
+instr_menage <- Femmes %>%
+  filter(v_resultat == 1) %>%
+  group_by(hhid) %>%
+  summarise(
+    instr_max = ifelse(all(is.na(instruction)), NA_real_, max(instruction, na.rm = TRUE)),
+    .groups = "drop"
+  )
+
+men_knn <- menages_unique %>%
+  filter(hv015 == 1) %>%
+  left_join(grappes %>% select(v001, v024, v025), by = "v001") %>%
+  left_join(instr_menage, by = "hhid") %>%
+  mutate(
+    region_f   = factor(v024),
+    milieu_f   = factor(v025),
+    taille_men = as.numeric(hv009),
+    sexe_chef  = factor(hv219),
+    age_chef   = as.numeric(hv220),
+    instr_fem  = factor(ifelse(is.na(instr_max), "Aucune_fem_enq", as.character(instr_max)))
+  )
+
+# 2) Calcul de la matrice de dissimilarité de Gower (adaptée aux données mixtes)
+vars_knn <- c("region_f", "milieu_f", "taille_men", "sexe_chef", "age_chef", "instr_fem")
+dist_gower <- as.matrix(daisy(men_knn[, vars_knn], metric = "gower"))
+
+idx_miss <- which(is.na(men_knn$hv270))
+idx_obs  <- which(!is.na(men_knn$hv270))
+cat("Ménages enquêtés sans quintile :", length(idx_miss), "\n")
+
+# Fonction d'imputation k-NN (vote majoritaire parmi les k donneurs observés les plus proches)
+imputer_knn <- function(k) {
+  res <- men_knn$hv270
+  for (i in idx_miss) {
+    d_i <- dist_gower[i, idx_obs]
+    voisins <- idx_obs[order(d_i)[1:k]]
+    q_voisins <- men_knn$hv270[voisins]
+    tab <- table(q_voisins)
+    res[i] <- as.numeric(names(tab)[which.max(tab)])
+  }
+  return(res)
+}
+
+men_knn$quint_knn3  <- imputer_knn(3)
+men_knn$quint_knn5  <- imputer_knn(5)
+men_knn$quint_knn10 <- imputer_knn(10)
+
+# Comparaison de la répartition des quintiles sur les ménages enquêtés
+rbind(
+  Observe_pct = round(prop.table(table(men_knn$hv270)) * 100, 2),
+  kNN_3_pct   = round(prop.table(table(men_knn$quint_knn3)) * 100, 2),
+  kNN_5_pct   = round(prop.table(table(men_knn$quint_knn5)) * 100, 2),
+  kNN_10_pct  = round(prop.table(table(men_knn$quint_knn10)) * 100, 2)
+)
+
+# Rattachement des quintiles imputés par k-NN dans base_dn
+base_dn <- base_dn %>%
+  left_join(men_knn %>% select(hhid, quint_knn3, quint_knn5, quint_knn10), by = "hhid")
+
+```
+
+```{r}
+## ---------- Méthode 9 : Imputation multiple par équations chaînées (MICE) ----------
+library(mice)
+
+# 1) Préparation du jeu de données pour MICE
+df_mice <- base_dn %>%
+  transmute(
+    caseid, v001, v022, v005, poids_sond, hv027,
+    poids_naiss   = as.numeric(poids_naiss),
+    ANC4_f        = factor(ANC4),
+    anemie_f      = factor(anemie),
+    instruction_f = ordered(instruction_f),
+    quintile_f    = ordered(quintile_f),
+    taille_m18    = as.numeric(taille_m18),   
+    milieu_f, lieu_f, sexe_f,
+    distance_cs, age_mere, parite, rang_naiss,
+    strate_f      = factor(v022)
+  )
+
+# 2) Définition des méthodes d'imputation par type de variable
+meth <- make.method(df_mice)
+meth[] <- ""
+meth["poids_naiss"]   <- "pmm"     # Appariement sur la moyenne prédite
+meth["ANC4_f"]        <- "logreg"  # Régression logistique binaire
+meth["anemie_f"]      <- "logreg"  # Régression logistique binaire
+meth["instruction_f"] <- "polr"    # Modèle ordinal (cotes proportionnelles)
+meth["quintile_f"]    <- "polr"    # Modèle ordinal (cotes proportionnelles)
+meth["taille_m18"]    <- "pmm"     # Variable auxiliaire
+
+# 3) Matrice where : ne JAMAIS imputer anemie_f hors protocole (hv027 != 1)
+where_mat <- make.where(df_mice)
+where_mat[, ] <- FALSE
+for (v in c("poids_naiss", "ANC4_f", "instruction_f", "quintile_f", "taille_m18")) {
+  where_mat[, v] <- is.na(df_mice[[v]])
+}
+where_mat[, "anemie_f"] <- is.na(df_mice$anemie_f) & (df_mice$hv027 == 1)
+
+# 4) Matrice des prédicteurs (sans colinéarité milieu_f / strate_f)
+pred <- make.predictorMatrix(df_mice)
+excl <- c("caseid", "v001", "v022", "v005", "poids_sond", "hv027", "milieu_f")
+pred[, excl] <- 0
+pred[excl, ] <- 0
+pred[, "anemie_f"] <- 0  # anemie_f reste NA hors protocole, donc ne prédit pas les autres
+diag(pred) <- 0
+
+# 5) Lancement de MICE (m = 20 bases, maxit = 8 itérations, affichage en direct)
+t0 <- Sys.time()
+imp_mice <- mice(df_mice,
+                 m = 20,
+                 maxit = 8,
+                 method = meth,
+                 where = where_mat,
+                 predictorMatrix = pred,
+                 seed = 2026,
+                 printFlag = TRUE)
+cat("Temps d'exécution MICE :", round(difftime(Sys.time(), t0, units = "secs"), 1), "secondes\n")
+
+# 6) Diagnostics de convergence et de plausibilité
+plot(imp_mice, c("poids_naiss", "ANC4_f", "instruction_f", "quintile_f"))
+densityplot(imp_mice, ~ poids_naiss)
+
+poids_imp_all <- unlist(lapply(1:imp_mice$m, function(i) {
+  d <- complete(imp_mice, i)
+  d$poids_naiss[is.na(df_mice$poids_naiss)]
+}))
+summary(poids_imp_all)
+
+# 7) Estimation du modèle de référence sur les 20 bases et combinaison (règles de Rubin)
+fit_mice_nonpond <- with(
+  imp_mice,
+  glm(as.numeric(as.character(ANC4_f)) ~ factor(instruction_f, ordered = FALSE) +
+        milieu_f + factor(quintile_f, ordered = FALSE) + distance_cs + age_mere + parite,
+      family = binomial)
+)
+
+pool_m9 <- pool(fit_mice_nonpond)
+res_m9 <- summary(pool_m9, conf.int = TRUE, exponentiate = TRUE)
+res_m9[, c("term", "estimate", "2.5 %", "97.5 %", "p.value")]
+
+# Fraction d'information manquante (FMI / lambda) par paramètre
+pool_m9$pooled[, c("term", "riv", "lambda", "fmi")]
+
+```
+
+```{r}
+## ---------- Méthode 10 : Hot-deck simple et multiple ----------
+set.seed(2026)
+
+# Construction des pools de donneurs observés selon la hiérarchie de cellules (taille x sexe x lieu)
+donneurs_obs <- base_dn %>% filter(!is.na(poids_naiss))
+
+# Fonction d'un tirage hot-deck complet sur le poids de naissance
+tirage_hotdeck <- function() {
+  imp_vec <- base_dn$poids_naiss
+  idx_na  <- which(is.na(imp_vec))
+  
+  for (i in idx_na) {
+    t_i <- base_dn$taille_f[i]
+    s_i <- base_dn$sexe_f[i]
+    l_i <- base_dn$lieu_f[i]
+    
+    # Niveau 1 : taille x sexe x lieu
+    pool_d <- donneurs_obs$poids_naiss[
+      !is.na(donneurs_obs$taille_f) & donneurs_obs$taille_f == t_i &
+      donneurs_obs$sexe_f == s_i & donneurs_obs$lieu_f == l_i
+    ]
+    # Repli Niveau 2 : taille x lieu
+    if (length(pool_d) < 5 && !is.na(t_i)) {
+      pool_d <- donneurs_obs$poids_naiss[
+        !is.na(donneurs_obs$taille_f) & donneurs_obs$taille_f == t_i &
+        donneurs_obs$lieu_f == l_i
+      ]
+    }
+    # Repli Niveau 3 : lieu seul
+    if (length(pool_d) < 5) {
+      pool_d <- donneurs_obs$poids_naiss[donneurs_obs$lieu_f == l_i]
+    }
+    imp_vec[i] <- sample(pool_d, size = 1)
+  }
+  return(imp_vec)
+}
+
+# 1) Hot-deck simple (1 tirage)
+base_dn$poids_hd_simple <- tirage_hotdeck()
+base_dn$fp_hd_simple    <- as.integer(base_dn$poids_hd_simple < 2500)
+
+# 2) Hot-deck multiple (M = 30 tirages)
+M_hd <- 30
+mat_hd <- replicate(M_hd, tirage_hotdeck())
+
+hd_stats <- data.frame(
+  m = 1:M_hd,
+  moyenne_g = apply(mat_hd, 2, mean),
+  sd_g      = apply(mat_hd, 2, sd),
+  fp_pct    = apply(mat_hd, 2, function(x) mean(x < 2500) * 100)
+)
+
+# Comparaison Hot-deck simple vs Hot-deck multiple (moyenne et dispersion entre tirages)
+c(
+  hd_simple_moy   = round(mean(base_dn$poids_hd_simple), 1),
+  hd_simple_sd    = round(sd(base_dn$poids_hd_simple), 1),
+  hd_simple_fp    = round(mean(base_dn$fp_hd_simple) * 100, 2),
+  hd_mult_moy     = round(mean(hd_stats$moyenne_g), 1),
+  hd_mult_sd      = round(mean(hd_stats$sd_g), 1),
+  hd_mult_fp_moy  = round(mean(hd_stats$fp_pct), 2),
+  hd_mult_fp_min  = round(min(hd_stats$fp_pct), 2),
+  hd_mult_fp_max  = round(max(hd_stats$fp_pct), 2),
+  hd_mult_fp_sd_B = round(sd(hd_stats$fp_pct), 3) # Écart-type inter-imputations
+)
+
+```
+
+```{r}
+### ---------- Méthode 11 : Plan de sondage (survey & mitools) ----------
+library(survey)
+library(mitools)
+options(survey.lonely.psu = "adjust")
+
+# 0) Créer ANC4_cc AVANT de déclarer le plan de sondage plan_dn
+base_dn$ANC4_cc <- ifelse(base_cc$complet, base_dn$ANC4, NA)
+
+# 1) Déclaration du plan de sondage sur base_dn
+plan_dn <- svydesign(
+  ids     = ~v001,
+  strata  = ~v022,
+  weights = ~poids_sond,
+  data    = base_dn,
+  nest    = TRUE
+)
+
+# Fonction utilitaire : proportion + IC 95% sans pondération vs avec plan de sondage
+estimer_anc4_comp <- function(var_name, label_meth) {
+  y   <- base_dn[[var_name]]
+  idx <- !is.na(y)
+  
+  # Sans pondération (binomial classique)
+  p_unw  <- mean(y[idx])
+  se_unw <- sqrt(p_unw * (1 - p_unw) / sum(idx))
+  ic_unw <- c(p_unw - 1.96 * se_unw, p_unw + 1.96 * se_unw) * 100
+  
+  # Avec plan de sondage (indexation directe du design sur sous-domaine)
+  f_svy    <- as.formula(paste0("~", var_name))
+  sub_plan <- plan_dn[idx, ]
+  est_svy  <- svyciprop(f_svy, design = sub_plan, method = "logit")
+  ic_svy   <- attr(est_svy, "ci") * 100
+  
+  data.frame(
+    methode       = label_meth,
+    n             = sum(idx),
+    est_non_pond  = round(p_unw * 100, 2),
+    ic95_non_pond = sprintf("[%.2f ; %.2f]", ic_unw[1], ic_unw[2]),
+    est_pond      = round(as.numeric(est_svy) * 100, 2),
+    ic95_pond     = sprintf("[%.2f ; %.2f]", ic_svy[1], ic_svy[2])
+  )
+}
+
+# Comparaison pour les méthodes mono-imputation et cas disponibles/complets
+tab_m11_anc4 <- bind_rows(
+  estimer_anc4_comp("ANC4_cc",       "M1 : Cas complets"),
+  estimer_anc4_comp("ANC4",          "M2 : Cas disponibles"),
+  estimer_anc4_comp("ANC4_imp_grp",  "M6 : Imputation par groupe"),
+  estimer_anc4_comp("ANC4_reg_det",  "M7a : Logit déterministe"),
+  estimer_anc4_comp("ANC4_reg_stoc", "M7b : Logit stochastique")
+)
+
+# Ajout de MICE (M9) combiné par mitools (sans pondération vs avec plan de sondage)
+bases_mice <- imputationList(lapply(1:imp_mice$m, function(i) {
+  d <- complete(imp_mice, i)
+  d$ANC4_num      <- as.numeric(as.character(d$ANC4_f))
+  d$instruction_f <- factor(d$instruction_f, ordered = FALSE)
+  d$quintile_f    <- factor(d$quintile_f, ordered = FALSE)
+  d
+}))
+
+plan_mice <- svydesign(
+  ids     = ~v001,
+  strata  = ~v022,
+  weights = ~poids_sond,
+  data    = bases_mice,
+  nest    = TRUE
+)
+
+# Proportion ANC4 combinée sous MICE (pondérée)
+anc4_mice_pond <- MIcombine(with(plan_mice, svymean(~ANC4_num)))
+est_m9_p  <- coef(anc4_mice_pond) * 100
+ic_m9_p   <- confint(anc4_mice_pond) * 100
+
+# Proportion ANC4 combinée sous MICE (non pondérée)
+anc4_mice_unw <- MIcombine(with(bases_mice, lm(ANC4_num ~ 1)))
+est_m9_u  <- coef(anc4_mice_unw) * 100
+ic_m9_u   <- confint(anc4_mice_unw) * 100
+
+tab_m11_anc4 <- bind_rows(
+  tab_m11_anc4,
+  data.frame(
+    methode       = "M9 : MICE (m = 20)",
+    n             = nrow(base_dn),
+    est_non_pond  = round(est_m9_u, 2),
+    ic95_non_pond = sprintf("[%.2f ; %.2f]", ic_m9_u[1], ic_m9_u[2]),
+    est_pond      = round(est_m9_p, 2),
+    ic95_pond     = sprintf("[%.2f ; %.2f]", ic_m9_p[1], ic_m9_p[2])
+  )
+)
+tab_m11_anc4
+
+# 2) Modèle de référence pondéré sur les bases MICE (svyglm + MIcombine)
+mod_mice_pond <- with(
+  plan_mice,
+  svyglm(ANC4_num ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+         family = quasibinomial())
+)
+comb_mod_pond <- MIcombine(mod_mice_pond)
+sum_mod_pond  <- summary(comb_mod_pond)
+
+res_or_pond <- data.frame(
+  variable      = rownames(sum_mod_pond),
+  OR_pond       = round(exp(sum_mod_pond$results), 2),
+  IC_inf        = round(exp(sum_mod_pond$`(lower`), 2),
+  IC_sup        = round(exp(sum_mod_pond$`upper)`), 2),
+  miss_info_pct = round(as.numeric(gsub("%", "", sum_mod_pond$missInfo)), 1)
+)
+res_or_pond
+
+# 3) Anémie : prise en compte du sous-échantillonnage 1 ménage sur 2 (hv027 == 1)
+femmes_bio <- Femmes %>%
+  filter(hv027 == 1, !is.na(v005)) %>%
+  mutate(w_bio = 2 * (as.numeric(v005) / 1e6))
+
+plan_bio <- svydesign(
+  ids     = ~v001,
+  strata  = ~v022,
+  weights = ~w_bio,
+  data    = femmes_bio,
+  nest    = TRUE
+)
+
+anemie_pond <- svyciprop(~anemie, design = plan_bio[!is.na(femmes_bio$anemie), ], method = "logit")
+cat("Prévalence pondérée de l'anémie (cas disponibles hv027==1) :",
+    round(as.numeric(anemie_pond) * 100, 2), "% | IC 95% :",
+    round(attr(anemie_pond, "ci") * 100, 2), "\n")
+cat("Total femmes représentées par w_bio :", round(sum(femmes_bio$w_bio)),
+    "vs population éligible totale :", round(sum(Femmes$v005 / 1e6, na.rm = TRUE)), "\n")
+
+## ---------- Analyse de sensibilité MNAR ----------
+set.seed(2026)
+
+# A) Anémie chez les femmes des ménages sélectionnés (hv027 == 1)
+fem_sens <- Femmes %>%
+  filter(hv027 == 1, v_resultat == 1) %>%
+  mutate(
+    w_bio      = 2 * (as.numeric(v005) / 1e6),
+    milieu_f   = factor(v025),
+    region_f   = factor(v024),
+    instr_f    = factor(ifelse(is.na(instruction), "manq", as.character(instruction))),
+    quint_f    = factor(ifelse(is.na(quintile), "manq", as.character(quintile))),
+    enceinte_f = factor(v213),
+    age_f      = as.numeric(v012),
+    est_refus  = (ha_resultat == 3)
+  )
+
+mod_anem_mar <- glm(anemie ~ milieu_f + region_f + instr_f + quint_f + enceinte_f + age_f,
+                    data = fem_sens, family = binomial)
+p_anem_mar <- predict(mod_anem_mar, newdata = fem_sens, type = "response")
+
+deltas_anem <- c(0, 0.05, 0.10, 0.20, 0.30)
+sens_anemie <- lapply(deltas_anem, function(delta) {
+  est_reps <- replicate(20, {
+    p_adj <- ifelse(fem_sens$est_refus, pmin(1, p_anem_mar + delta), p_anem_mar)
+    y_imp <- ifelse(is.na(fem_sens$anemie), rbinom(nrow(fem_sens), 1, p_adj), fem_sens$anemie)
+    weighted.mean(y_imp, w = fem_sens$w_bio) * 100
+  })
+  data.frame(
+    scenario = ifelse(delta == 0, "MAR (delta = 0 pt)",
+                      sprintf("MNAR Refus +%d pts", round(delta * 100))),
+    prevalence_anemie_pct = round(mean(est_reps), 2)
+  )
+}) %>% bind_rows()
+sens_anemie
+
+# B) ANC4 chez les dernières naissances
+p_anc_mar <- predict(reg_anc4, newdata = base_dn, type = "response")
+p_anc_mar[is.na(p_anc_mar)] <- mean(base_dn$ANC4, na.rm = TRUE)
+
+deltas_anc <- c(0, -0.05, -0.10, -0.20, -0.30)
+sens_anc4 <- lapply(deltas_anc, function(delta) {
+  est_reps <- replicate(20, {
+    p_adj <- ifelse(is.na(base_dn$ANC4), pmax(0, p_anc_mar + delta), p_anc_mar)
+    y_imp <- ifelse(is.na(base_dn$ANC4), rbinom(nrow(base_dn), 1, p_adj), base_dn$ANC4)
+    weighted.mean(y_imp, w = base_dn$poids_sond) * 100
+  })
+  data.frame(
+    scenario = ifelse(delta == 0, "MAR (delta = 0 pt)",
+                      sprintf("MNAR Inconnus %d pts", round(delta * 100))),
+    couverture_anc4_pct = round(mean(est_reps), 2)
+  )
+}) %>% bind_rows()
+sens_anc4
+
+```
+
+```{r}
+## ---------- Analyse de sensibilité MNAR ----------
+set.seed(2026)
+
+# A) Anémie chez les femmes des ménages sélectionnés (hv027 == 1) :
+# On impute d'abord sous MAR via régression logistique sur les caractéristiques observées
+fem_sens <- Femmes %>%
+  filter(hv027 == 1, v_resultat == 1) %>%
+  mutate(
+    w_bio      = 2 * (as.numeric(v005) / 1e6),
+    milieu_f   = factor(v025),
+    region_f   = factor(v024),
+    instr_f    = factor(ifelse(is.na(instruction), "manq", as.character(instruction))),
+    quint_f    = factor(ifelse(is.na(quintile), "manq", as.character(quintile))),
+    enceinte_f = factor(v213),
+    age_f      = as.numeric(v012),
+    est_refus  = (ha_resultat == 3)
+  )
+
+mod_anem_mar <- glm(anemie ~ milieu_f + region_f + instr_f + quint_f + enceinte_f + age_f,
+                    data = fem_sens, family = binomial)
+p_anem_mar <- predict(mod_anem_mar, newdata = fem_sens, type = "response")
+
+# Scénarios MNAR : majoration de delta (+0, +5, +10, +20, +30 points) chez les femmes ayant REFUSÉ
+deltas_anem <- c(0, 0.05, 0.10, 0.20, 0.30)
+sens_anemie <- lapply(deltas_anem, function(delta) {
+  # On répète 20 tirages pour stabiliser l'aléa de Bernoulli
+  est_reps <- replicate(20, {
+    p_adj <- ifelse(fem_sens$est_refus, pmin(1, p_anem_mar + delta), p_anem_mar)
+    y_imp <- ifelse(is.na(fem_sens$anemie), rbinom(nrow(fem_sens), 1, p_adj), fem_sens$anemie)
+    weighted.mean(y_imp, w = fem_sens$w_bio) * 100
+  })
+  data.frame(
+    scenario = ifelse(delta == 0, "MAR (delta = 0 pt)",
+                      sprintf("MNAR Refus +%d pts", round(delta * 100))),
+    prevalence_anemie_pct = round(mean(est_reps), 2)
+  )
+}) %>% bind_rows()
+sens_anemie
+
+# B) ANC4 chez les dernières naissances :
+# Minoration de delta (-0, -5, -10, -20, -30 points) de P(ANC4 = 1) chez les femmes inconnues (ou NSP)
+p_anc_mar <- predict(reg_anc4, newdata = base_dn, type = "response")
+# Remplacement de repli par la moyenne observée si prédicteur manquant
+p_anc_mar[is.na(p_anc_mar)] <- mean(base_dn$ANC4, na.rm = TRUE)
+
+deltas_anc <- c(0, -0.05, -0.10, -0.20, -0.30)
+sens_anc4 <- lapply(deltas_anc, function(delta) {
+  est_reps <- replicate(20, {
+    p_adj <- ifelse(is.na(base_dn$ANC4), pmax(0, p_anc_mar + delta), p_anc_mar)
+    y_imp <- ifelse(is.na(base_dn$ANC4), rbinom(nrow(base_dn), 1, p_adj), base_dn$ANC4)
+    weighted.mean(y_imp, w = base_dn$poids_sond) * 100
+  })
+  data.frame(
+    scenario = ifelse(delta == 0, "MAR (delta = 0 pt)",
+                      sprintf("MNAR Inconnus %d pts", round(delta * 100))),
+    couverture_anc4_pct = round(mean(est_reps), 2)
+  )
+}) %>% bind_rows()
+sens_anc4
+```
+
+```{r}
+## ---------- Correctif M10 (Hot-deck) + affichage tableaux M11 & MNAR ----------
+set.seed(2026)
+
+donneurs_obs <- base_dn %>% filter(!is.na(poids_naiss))
+
+tirage_hotdeck <- function() {
+  imp_vec <- base_dn$poids_naiss
+  idx_na  <- which(is.na(imp_vec))
+  
+  for (i in idx_na) {
+    t_i <- base_dn$taille_f[i]
+    s_i <- base_dn$sexe_f[i]
+    l_i <- base_dn$lieu_f[i]
+    pool_d <- numeric(0)
+    
+    # Niveau 1 : taille x sexe x lieu (uniquement si taille_f non manquante)
+    if (!is.na(t_i) && !is.na(s_i) && !is.na(l_i)) {
+      pool_d <- donneurs_obs$poids_naiss[
+        !is.na(donneurs_obs$taille_f) & donneurs_obs$taille_f == t_i &
+        donneurs_obs$sexe_f == s_i & donneurs_obs$lieu_f == l_i
+      ]
+    }
+    # Repli Niveau 2 : taille x lieu
+    if (length(pool_d) < 5 && !is.na(t_i) && !is.na(l_i)) {
+      pool_d <- donneurs_obs$poids_naiss[
+        !is.na(donneurs_obs$taille_f) & donneurs_obs$taille_f == t_i &
+        donneurs_obs$lieu_f == l_i
+      ]
+    }
+    # Repli Niveau 3 : lieu seul
+    if (length(pool_d) < 5 && !is.na(l_i)) {
+      pool_d <- donneurs_obs$poids_naiss[donneurs_obs$lieu_f == l_i]
+    }
+    # Repli Niveau 4 : tous les donneurs
+    if (length(pool_d) == 0) {
+      pool_d <- donneurs_obs$poids_naiss
+    }
+    imp_vec[i] <- sample(pool_d, size = 1)
+  }
+  return(imp_vec)
+}
+
+base_dn$poids_hd_simple <- tirage_hotdeck()
+base_dn$fp_hd_simple    <- as.integer(base_dn$poids_hd_simple < 2500)
+
+M_hd <- 30
+mat_hd <- replicate(M_hd, tirage_hotdeck())
+hd_stats <- data.frame(
+  m = 1:M_hd,
+  moyenne_g = apply(mat_hd, 2, mean),
+  sd_g      = apply(mat_hd, 2, sd),
+  fp_pct    = apply(mat_hd, 2, function(x) mean(x < 2500) * 100)
+)
+
+print(c(
+  hd_simple_moy   = round(mean(base_dn$poids_hd_simple), 1),
+  hd_simple_sd    = round(sd(base_dn$poids_hd_simple), 1),
+  hd_simple_fp    = round(mean(base_dn$fp_hd_simple) * 100, 2),
+  hd_mult_moy     = round(mean(hd_stats$moyenne_g), 1),
+  hd_mult_sd      = round(mean(hd_stats$sd_g), 1),
+  hd_mult_fp_moy  = round(mean(hd_stats$fp_pct), 2),
+  hd_mult_fp_min  = round(min(hd_stats$fp_pct), 2),
+  hd_mult_fp_max  = round(max(hd_stats$fp_pct), 2),
+  hd_mult_fp_sd_B = round(sd(hd_stats$fp_pct), 3)
+))
+
+# Affichage explicite des tableaux de la Méthode 11 et de l'analyse MNAR
+print(tab_m11_anc4)
+print(res_or_pond)
+print(sens_anemie)
+print(sens_anc4)
+
+```
+
+```{r}
+## =========================================================================
+## PARTIE E : COMPARAISON DES MÉTHODES PAR MASQUAGE (50 RÉPÉTITIONS)
+## =========================================================================
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(cluster)
+library(mice)
+library(survey)
+library(mitools)
+options(survey.lonely.psu = "adjust")
+
+# E1. Construction du jeu de référence :
+ref_e <- base_dn %>%
+  filter(as.numeric(m19a) == 1,
+         !is.na(poids_naiss),
+         !is.na(ANC4),
+         !is.na(taille_f),
+         !is.na(quintile_f),
+         !is.na(instruction_f)) %>%
+  mutate(
+    poids_vrai = as.numeric(poids_naiss),
+    anc4_vrai  = as.integer(ANC4),
+    fp_vrai    = as.integer(poids_vrai < 2500),
+    taille_num = as.numeric(taille_m18),
+    instr_ord  = ordered(instruction_f),
+    quint_ord  = ordered(quintile_f)
+  )
+
+N_ref <- nrow(ref_e)
+cat("Effectif du jeu de référence E1 (carnet m19a==1 & complets) :", N_ref, "\n")
+
+# Valeurs de référence (vérité terrain pondérée sur ref_e)
+plan_ref <- svydesign(ids = ~v001, strata = ~v022, weights = ~poids_sond, data = ref_e, nest = TRUE)
+vrai_fp_pond   <- as.numeric(svymean(~fp_vrai, plan_ref)) * 100
+vrai_anc4_pond <- as.numeric(svymean(~anc4_vrai, plan_ref)) * 100
+mod_ref_vrai   <- svyglm(anc4_vrai ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+                         design = plan_ref, family = quasibinomial())
+vrai_or_sec    <- exp(coef(mod_ref_vrai)["instruction_fSecondaire"])
+
+cat(sprintf("Référence vraie pondérée -> Faible poids : %.2f%% | ANC4 : %.2f%% | OR Secondaire : %.2f\n",
+            vrai_fp_pond, vrai_anc4_pond, vrai_or_sec))
+
+# Pré-calcul de la matrice de Gower pour k-NN (k = 5) sur ref_e
+dist_e <- as.matrix(daisy(ref_e[, c("taille_f", "sexe_f", "lieu_f", "milieu_f", "quintile_f", "instruction_f")],
+                          metric = "gower"))
+
+# Calibrage des probabilités de masquage MAR (environ 20% en moyenne, plus élevées en rural / pauvre / domicile)
+logit_mar_p <- -2.2 + 0.9 * (ref_e$lieu_f == "Domicile") +
+               0.5 * (ref_e$milieu_f == "Rural") +
+               0.4 * (ref_e$quintile %in% 1:2)
+prob_mar_poids <- plogis(logit_mar_p)
+
+logit_mar_a <- -2.1 + 0.7 * (ref_e$milieu_f == "Rural") +
+               0.5 * (ref_e$instruction == 0) +
+               0.4 * (ref_e$quintile %in% 1:2)
+prob_mar_anc4 <- plogis(logit_mar_a)
+
+cat("Taux moyen de masquage MAR -> Poids :", round(mean(prob_mar_poids) * 100, 1),
+    "% | ANC4 :", round(mean(prob_mar_anc4) * 100, 1), "%\n")
+
+# Fonction d'évaluation d'une imputation du poids sur les cas masqués + résultats pondérés (E4 & E5)
+eval_poids <- function(p_imp, mask_p, meth_name) {
+  y_true <- ref_e$poids_vrai[mask_p]
+  y_hat  <- p_imp[mask_p]
+  fp_ind <- as.integer(p_imp < 2500)
+  fp_est <- weighted.mean(fp_ind, w = ref_e$poids_sond) * 100
+  data.frame(
+    methode  = meth_name,
+    MAE      = mean(abs(y_true - y_hat)),
+    RMSE     = sqrt(mean((y_true - y_hat)^2)),
+    Biais    = mean(y_hat - y_true),
+    fp_pond  = fp_est
+  )
+}
+
+# Fonction d'évaluation d'une imputation de ANC4 (E4 & E5)
+eval_anc4 <- function(a_imp, prob_hat, mask_a, meth_name, d_sub = NULL) {
+  y_true <- ref_e$anc4_vrai[mask_a]
+  y_hat  <- a_imp[mask_a]
+  p_hat  <- prob_hat[mask_a]
+  
+  acc   <- mean(y_true == y_hat) * 100
+  brier <- mean((y_true - p_hat)^2)
+  tp <- sum(y_true == 1 & y_hat == 1)
+  tn <- sum(y_true == 0 & y_hat == 0)
+  fp <- sum(y_true == 0 & y_hat == 1)
+  fn <- sum(y_true == 1 & y_hat == 0)
+  
+  # E5 : estimation pondérée + modèle de référence (OR Secondaire et largeur IC 95%)
+  if (is.null(d_sub)) {
+    anc_est <- weighted.mean(a_imp, w = ref_e$poids_sond) * 100
+    d_tmp <- ref_e
+    d_tmp$y_mod <- a_imp
+    pl_tmp <- svydesign(ids = ~v001, strata = ~v022, weights = ~poids_sond, data = d_tmp, nest = TRUE)
+    fit_tmp <- svyglm(y_mod ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+                      design = pl_tmp, family = quasibinomial())
+    b_sec  <- coef(fit_tmp)["instruction_fSecondaire"]
+    se_sec <- sqrt(vcov(fit_tmp)["instruction_fSecondaire", "instruction_fSecondaire"])
+    or_sec <- exp(b_sec)
+    ic_w   <- exp(b_sec + 1.96 * se_sec) - exp(b_sec - 1.96 * se_sec)
+  } else {
+    # Cas MICE : combinaison sur m bases
+    anc_est <- d_sub$anc_est
+    or_sec  <- d_sub$or_sec
+    ic_w    <- d_sub$ic_w
+  }
+  
+  data.frame(
+    methode   = meth_name,
+    Accuracy  = acc,
+    Brier     = brier,
+    TP = tp, TN = tn, FP = fp, FN = fn,
+    anc4_pond = anc_est,
+    OR_sec    = or_sec,
+    IC_largeur = ic_w
+  )
+}
+
+# E2 & E3. Boucle de simulation sur 50 répétitions pour chacun des 3 scénarios
+set.seed(2026)
+R_sim <- 50
+scenarios <- c("MCAR_10", "MCAR_20", "MAR_20")
+
+res_poids_list <- list()
+res_anc4_list  <- list()
+idx_list <- 1
+
+for (sc in scenarios) {
+  cat("Exécution du scénario :", sc, "...\n")
+  for (r in 1:R_sim) {
+    # Génération des masques communs à toutes les méthodes
+    if (sc == "MCAR_10") {
+      mask_p <- runif(N_ref) < 0.10
+      mask_a <- runif(N_ref) < 0.10
+    } else if (sc == "MCAR_20") {
+      mask_p <- runif(N_ref) < 0.20
+      mask_a <- runif(N_ref) < 0.20
+    } else {
+      mask_p <- runif(N_ref) < prob_mar_poids
+      mask_a <- runif(N_ref) < prob_mar_anc4
+    }
+    
+    d_work <- ref_e
+    d_work$p_obs <- ifelse(mask_p, NA_real_, ref_e$poids_vrai)
+    d_work$a_obs <- ifelse(mask_a, NA_integer_, ref_e$anc4_vrai)
+    
+    # --- 1) Moyenne (poids) & Mode (ANC4) ---
+    p_moy <- ifelse(mask_p, mean(d_work$p_obs, na.rm = TRUE), d_work$p_obs)
+    mode_a <- as.integer(mean(d_work$a_obs, na.rm = TRUE) >= 0.5)
+    a_mod  <- ifelse(mask_a, mode_a, d_work$a_obs)
+    p_mod_prob <- ifelse(mask_a, mean(d_work$a_obs, na.rm = TRUE), d_work$a_obs)
+    
+    # --- 2) Médiane (poids) ---
+    p_med <- ifelse(mask_p, median(d_work$p_obs, na.rm = TRUE), d_work$p_obs)
+    
+    # --- 3) Groupe ---
+    grp_p <- d_work %>% filter(!mask_p) %>% group_by(taille_f, sexe_f, lieu_f) %>%
+      summarise(m_p = median(p_obs), .groups = "drop")
+    grp_p2 <- d_work %>% filter(!mask_p) %>% group_by(taille_f) %>%
+      summarise(m_p2 = median(p_obs), .groups = "drop")
+    d_g <- d_work %>% left_join(grp_p, by = c("taille_f", "sexe_f", "lieu_f")) %>%
+      left_join(grp_p2, by = "taille_f")
+    p_grp <- coalesce(d_g$p_obs, d_g$m_p, d_g$m_p2, median(d_work$p_obs, na.rm = TRUE))
+    
+    grp_a <- d_work %>% filter(!mask_a) %>% group_by(milieu_f, instruction_f) %>%
+      summarise(pr_a = mean(a_obs), md_a = as.integer(mean(a_obs) >= 0.5), .groups = "drop")
+    d_ga <- d_work %>% left_join(grp_a, by = c("milieu_f", "instruction_f"))
+    a_grp <- coalesce(d_ga$a_obs, d_ga$md_a, mode_a)
+    pr_grp <- ifelse(mask_a, coalesce(d_ga$pr_a, mean(d_work$a_obs, na.rm = TRUE)), d_ga$a_obs)
+    
+    # --- 4 & 5) Régression déterministe et stochastique ---
+    fit_p <- lm(p_obs ~ taille_f + sexe_f + rang_naiss + lieu_f + quintile_f + instruction_f, data = d_work)
+    pr_p  <- predict(fit_p, newdata = d_work)
+    p_rdet  <- ifelse(mask_p, pr_p, d_work$p_obs)
+    p_rstoc <- ifelse(mask_p, pr_p + rnorm(N_ref, 0, sigma(fit_p)), d_work$p_obs)
+    
+    fit_a <- glm(a_obs ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+                 data = d_work, family = binomial)
+    pr_a  <- predict(fit_a, newdata = d_work, type = "response")
+    a_rdet  <- ifelse(mask_a, as.integer(pr_a >= 0.5), d_work$a_obs)
+    a_rstoc <- ifelse(mask_a, rbinom(N_ref, 1, pr_a), d_work$a_obs)
+    
+    # --- 6) k-NN (k = 5, distance de Gower) ---
+    obs_p_idx <- which(!mask_p)
+    p_knn <- d_work$p_obs
+    for (i in which(mask_p)) {
+      vois <- obs_p_idx[order(dist_e[i, obs_p_idx])[1:5]]
+      p_knn[i] <- median(d_work$p_obs[vois])
+    }
+    obs_a_idx <- which(!mask_a)
+    a_knn <- d_work$a_obs
+    pr_knn <- as.numeric(d_work$a_obs)
+    for (i in which(mask_a)) {
+      vois <- obs_a_idx[order(dist_e[i, obs_a_idx])[1:5]]
+      pr_knn[i] <- mean(d_work$a_obs[vois])
+      a_knn[i]  <- as.integer(pr_knn[i] >= 0.5)
+    }
+    
+    # --- 7) Hot-deck (tirage aléatoire par cellule taille x sexe x lieu) ---
+    p_hd <- d_work$p_obs
+    don_p <- d_work[!mask_p, ]
+    for (i in which(mask_p)) {
+      pool <- don_p$p_obs[don_p$taille_f == d_work$taille_f[i] &
+                          don_p$sexe_f == d_work$sexe_f[i] &
+                          don_p$lieu_f == d_work$lieu_f[i]]
+      if (length(pool) < 3) pool <- don_p$p_obs[don_p$taille_f == d_work$taille_f[i]]
+      p_hd[i] <- sample(pool, 1)
+    }
+    a_hd <- d_work$a_obs
+    pr_hd <- as.numeric(d_work$a_obs)
+    don_a <- d_work[!mask_a, ]
+    for (i in which(mask_a)) {
+      pool <- don_a$a_obs[don_a$milieu_f == d_work$milieu_f[i] &
+                          don_a$instruction_f == d_work$instruction_f[i]]
+      if (length(pool) < 3) pool <- don_a$a_obs
+      pr_hd[i] <- mean(pool)
+      a_hd[i]  <- sample(pool, 1)
+    }
+    
+    # --- 8) MICE (m = 5 bases, maxit = 5) ---
+    d_m <- d_work %>% transmute(
+      p_obs, a_obs = factor(a_obs),
+      taille_f, sexe_f, rang_naiss, lieu_f, milieu_f,
+      quintile_f, instruction_f, distance_cs, age_mere, parite
+    )
+    imp_e <- mice(d_m, m = 5, maxit = 5,
+                  method = c("pmm", "logreg", rep("", 10)),
+                  printFlag = FALSE)
+    mat_p_mice <- sapply(1:5, function(m) complete(imp_e, m)$p_obs)
+    mat_a_mice <- sapply(1:5, function(m) as.numeric(as.character(complete(imp_e, m)$a_obs)))
+    p_mice_moy <- rowMeans(mat_p_mice)
+    pr_mice    <- rowMeans(mat_a_mice)
+    a_mice_maj <- as.integer(pr_mice >= 0.5)
+    
+    # E5 pondéré sous MICE (règles de Rubin sur les 5 bases)
+    imp_list_e <- imputationList(lapply(1:5, function(m) {
+      dd <- ref_e
+      dd$y_m <- mat_a_mice[, m]
+      dd
+    }))
+    pl_m <- svydesign(ids = ~v001, strata = ~v022, weights = ~poids_sond, data = imp_list_e, nest = TRUE)
+    est_a_m <- coef(MIcombine(with(pl_m, svymean(~y_m)))) * 100
+    fit_m   <- MIcombine(with(pl_m, svyglm(y_m ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+                                           family = quasibinomial())))
+    sm_m    <- summary(fit_m)
+    or_sec_m <- exp(sm_m["instruction_fSecondaire", "results"])
+    ic_w_m   <- exp(sm_m["instruction_fSecondaire", "upper)"]) - exp(sm_m["instruction_fSecondaire", "(lower"])
+    
+    # Enregistrement des métriques de l'itération r
+    res_poids_list[[idx_list]] <- bind_rows(
+      eval_poids(p_moy,      mask_p, "1. Moyenne"),
+      eval_poids(p_med,      mask_p, "2. Médiane"),
+      eval_poids(p_grp,      mask_p, "3. Groupe"),
+      eval_poids(p_rdet,     mask_p, "4. Rég. déterministe"),
+      eval_poids(p_rstoc,    mask_p, "5. Rég. stochastique"),
+      eval_poids(p_knn,      mask_p, "6. k-NN (k=5)"),
+      eval_poids(p_hd,       mask_p, "7. Hot-deck"),
+      eval_poids(p_mice_moy, mask_p, "8. MICE (pmm)")
+    ) %>% mutate(scenario = sc, rep = r)
+    
+    res_anc4_list[[idx_list]] <- bind_rows(
+      eval_anc4(a_mod,      p_mod_prob, mask_a, "1. Mode"),
+      eval_anc4(a_grp,      pr_grp,     mask_a, "2. Groupe"),
+      eval_anc4(a_rdet,     pr_a,       mask_a, "3. Logit déterministe"),
+      eval_anc4(a_rstoc,    pr_a,       mask_a, "4. Logit stochastique"),
+      eval_anc4(a_knn,      pr_knn,     mask_a, "5. k-NN (k=5)"),
+      eval_anc4(a_hd,       pr_hd,      mask_a, "6. Hot-deck"),
+      eval_anc4(a_mice_maj, pr_mice,    mask_a, "7. MICE (logreg)",
+                d_sub = list(anc_est = est_a_m, or_sec = or_sec_m, ic_w = ic_w_m))
+    ) %>% mutate(scenario = sc, rep = r)
+    
+    idx_list <- idx_list + 1
+  }
+}
+
+# Agrégation sur les 50 répétitions
+bilan_e_poids <- bind_rows(res_poids_list) %>%
+  group_by(scenario, methode) %>%
+  summarise(
+    MAE_g         = round(mean(MAE), 1),
+    RMSE_g        = round(mean(RMSE), 1),
+    Biais_g       = round(mean(Biais), 1),
+    FP_pond_pct   = round(mean(fp_pond), 2),
+    Ecart_FP_vrai = round(mean(fp_pond) - vrai_fp_pond, 2),
+    .groups = "drop"
+  )
+
+bilan_e_anc4 <- bind_rows(res_anc4_list) %>%
+  group_by(scenario, methode) %>%
+  summarise(
+    Accuracy_pct    = round(mean(Accuracy), 1),
+    Brier           = round(mean(Brier), 4),
+    ANC4_pond_pct   = round(mean(anc4_pond), 2),
+    Ecart_ANC4_vrai = round(mean(anc4_pond) - vrai_anc4_pond, 2),
+    OR_sec_moy      = round(mean(OR_sec), 2),
+    IC_largeur_moy  = round(mean(IC_largeur), 2),
+    .groups = "drop"
+  )
+
+print(bilan_e_poids, n = 30)
+print(bilan_e_anc4, n = 30)
+
+# Matrice de confusion moyenne (scénario MAR_20) pour ANC4
+mat_conf_mar <- bind_rows(res_anc4_list) %>%
+  filter(scenario == "MAR_20") %>%
+  group_by(methode) %>%
+  summarise(VP = round(mean(TP), 1), VN = round(mean(TN), 1),
+            FP = round(mean(FP), 1), FN = round(mean(FN), 1), .groups = "drop")
+print(mat_conf_mar)
+
+# Graphique E4/E5 : Poids de naissance (RMSE vs Biais sur la prévalence du faible poids)
+g_e_poids <- ggplot(bilan_e_poids, aes(x = reorder(methode, RMSE_g), y = RMSE_g, fill = scenario)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  labs(title = "Partie E : RMSE du poids de naissance par méthode et scénario",
+       x = "Méthode d'imputation", y = "RMSE (en grammes)", fill = "Scénario") +
+  theme_minimal()
+print(g_e_poids)
+
+# Graphique E4/E5 : ANC4 (Score de Brier et biais sur la couverture pondérée)
+g_e_anc4 <- ggplot(bilan_e_anc4, aes(x = reorder(methode, Brier), y = Brier, fill = scenario)) +
+  geom_col(position = "dodge") +
+  coord_flip() +
+  labs(title = "Partie E : Score de Brier sur ANC4 par méthode et scénario",
+       x = "Méthode d'imputation", y = "Score de Brier (plus faible = meilleur)", fill = "Scénario") +
+  theme_minimal()
+print(g_e_anc4)
+
+```
+
+# PARTIE F : choix de la méthode selon l'objectif
+
+## F1. Une stratégie par objectif
+
+```{r f1-preparation}
+library(dplyr); library(survey); library(mitools); library(mice)
+options(survey.lonely.psu = "adjust")
+
+# Met en forme "estimation [IC 95 %]" pour un svymean ou un MIcombine
+fmt <- function(x) sprintf("%.1f%% [%.1f ; %.1f]", 100 * coef(x),
+                           100 * confint(x)[1], 100 * confint(x)[2])
+
+# Les 20 bases MICE avec les variables numériques utiles + plan de sondage
+bases_mice <- imputationList(lapply(1:imp_mice$m, function(i) {
+  d <- complete(imp_mice, i)
+  d$ANC4   <- as.numeric(as.character(d$ANC4_f))
+  d$fp     <- as.numeric(d$poids_naiss < 2500)
+  d$anemie <- as.numeric(as.character(d$anemie_f))
+  d
+}))
+plan_mice <- svydesign(ids = ~v001, strata = ~v022, weights = ~poids_sond,
+                       data = bases_mice, nest = TRUE)
+```
+
+```{r f1-obj1}
+# Objectif 1 : taux de réponse (dénominateurs explicites)
+round(100 * prop.table(table(Femmes$v_resultat)), 1)       # entretien femme
+round(100 * prop.table(table(menages_unique$hv015)), 1)    # entretien ménage
+```
+
+```{r f1-obj2}
+# Objectif 2 : ANC4 national pondéré
+anc4_cd <- svymean(~ANC4, plan_dn, na.rm = TRUE)                # cas disponibles
+anc4_mi <- MIcombine(with(plan_mice, svymean(~ANC4)))           # MICE + Rubin
+anc8_cd <- svymean(~ANC8, plan_dn, na.rm = TRUE)                # ANC8 (cas disponibles)
+c(ANC4_cas_disponibles = fmt(anc4_cd), ANC4_MICE = fmt(anc4_mi), ANC8_cas_disponibles = fmt(anc8_cd))
+
+# Sensibilité : "ne sait pas" / vides (objet créé en partie D)
+sens_anc4
+```
+
+```{r f1-obj3}
+# Objectif 3 : déterminants de ANC4 (modèle de référence pondéré)
+mod_cd <- svyglm(ANC4 ~ instruction_f + milieu_f + quintile_f + distance_cs + age_mere + parite,
+                 design = plan_dn, family = quasibinomial())
+mod_mi <- MIcombine(with(plan_mice,
+  svyglm(ANC4 ~ factor(instruction_f, ordered = FALSE) + milieu_f +
+           factor(quintile_f, ordered = FALSE) + distance_cs + age_mere + parite,
+         family = quasibinomial())))
+
+or_cd <- exp(coef(mod_cd)); or_mi <- exp(coef(mod_mi))
+data.frame(terme = names(or_cd), OR_cas_disponibles = round(or_cd, 2), OR_MICE = round(unname(or_mi), 2))
+```
+
+```{r f1-obj4-5}
+# Objectif 4 : faible poids de naissance
+fp_cd <- svymean(~faible_poids, plan_dn, na.rm = TRUE)
+fp_mi <- MIcombine(with(plan_mice, svymean(~fp)))
+c(FP_cas_disponibles = fmt(fp_cd), FP_MICE = fmt(fp_mi))
+
+# Objectif 5 : anémie (ménages sélectionnés, poids x 2 car 1 ménage sur 2)
+plan_hb <- svydesign(ids = ~v001, strata = ~v022, weights = ~w_bio, data = fem_sens, nest = TRUE)
+anem_cd <- svymean(~anemie, plan_hb, na.rm = TRUE)
+fmt(anem_cd)
+sens_anemie    # scénarios MNAR sur les refus (partie D)
+```
+
+1. *Taux de réponse* : aucune imputation, on publie les dénominateurs et les taux par type d'absence.
+2. *ANC4* : estimation pondérée avec plan de sondage, imputation multiple, et bornes/sensibilité pour les « ne sait pas » (MNAR plausible).
+3. *Déterminants* : MICE avec le modèle de référence pondéré, comparé aux cas disponibles ; ANC8 par la même démarche.
+4. *Faible poids* : MICE avec la taille perçue et le lieu d'accouchement comme variables auxiliaires, car la non-pesée dépend du lieu (MAR conditionnel) ; le résultat sur les seuls pesés est biaisé.
+5. *Anémie* : pondération par 2 (un ménage sur deux), cas disponibles comme référence, puis scénarios MNAR sur les refus. Ce n'est pas un problème d'imputation pour les ménages non sélectionnés.
+
+## F2. Intégration du plan de sondage
+
+```{r f2-deff}
+# Effet de plan (deff) pour ANC4 : variance du plan complexe / variance d'un tirage aléatoire simple
+svymean(~ANC4, plan_dn, na.rm = TRUE, deff = TRUE)
+```
+
+**Rôle du plan à trois moments**
+
+- *Modèle d'imputation* : la strate entre comme prédicteur (déjà fait avec `strate_f`). Le poids n'est pas un prédicteur ordinaire ; les prédicteurs de la grappe (par exemple la distance au centre de santé, qui est une variable de grappe) captent déjà une partie de l'effet de grappe.
+- *Estimation de chaque base* : `svydesign` avec grappes, strates et poids sur chacune des 20 bases.
+- *Variance combinée* : règles de Rubin (`MIcombine`), qui ajoutent la variance entre imputations à la variance intra-plan.
+
+Les poids rendent les estimations représentatives mais ne remplacent aucune valeur manquante. Un biais de non-réponse partielle (comme les « ne sait pas » liés à peu de visites) subsiste malgré les poids.
+
+## F3. Recommandation
+
+> Pour l'étude des déterminants des consultations prénatales, nous recommandons la démarche suivante.
+> (1) Vérifier les codes spéciaux, les filtres du questionnaire et les valeurs non applicables avant tout calcul, puis fixer les dénominateurs. (2) Décrire les manques selon l'équipe, la région, le milieu et la richesse, en tenant compte du plan de sondage. (3) Prendre l'analyse des cas disponibles pondérée comme référence. (4) Comparer les méthodes par masquage (MCAR et MAR, 50 répétitions) pour choisir les imputations. (5) Imputer par équations chaînées, avec un modèle adapté à chaque type de variable (pmm, logreg, polr), la strate parmi les prédicteurs et 20 bases. (6) Estimer le modèle de référence pondéré sur chaque base et combiner par les règles de Rubin. (7) Mener une analyse de sensibilité sur les « ne sait pas » (déplacement de P(ANC4) de 5 à 30 points), qui sont probablement MNAR.
+> La méthode n'est retenue que si les contrôles de la partie G sont satisfaisants : bornes, distributions, relations entre variables et erreurs-types non artificiellement réduites.
+
+# PARTIE G : vérifications après imputation
+
+```{r g-bases}
+imps <- lapply(1:imp_mice$m, function(i) complete(imp_mice, i))   # liste des 20 bases imputées
+```
+
+## G1. Bornes et modalités
+
+```{r g1}
+g1 <- data.frame(
+  base      = 1:imp_mice$m,
+  poids_min = sapply(imps, function(d) min(d$poids_naiss)),
+  poids_max = sapply(imps, function(d) max(d$poids_naiss)),
+  taille_min = sapply(imps, function(d) min(d$taille_m18)),
+  taille_max = sapply(imps, function(d) max(d$taille_m18)),
+  nb_NA     = sapply(imps, function(d) sum(is.na(d[, c("poids_naiss", "ANC4_f", "instruction_f", "quintile_f")])))
+)
+summary(g1[, -1])
+stopifnot(g1$poids_min >= 500, g1$poids_max <= 6000, g1$nb_NA == 0)
+
+# Modalités autorisées
+table(unlist(lapply(imps, function(d) as.character(d$ANC4_f))))
+levels(df_mice$instruction_f)   # 4 niveaux attendus
+levels(df_mice$quintile_f)      # 5 niveaux entiers attendus
+```
+
+## G2. Distributions observées vs imputées
+
+```{r g2}
+# Poids de naissance
+manq_p <- is.na(df_mice$poids_naiss)
+imp_p  <- unlist(lapply(imps, function(d) d$poids_naiss[manq_p]))
+rbind(observe = summary(df_mice$poids_naiss[!manq_p]), impute = summary(imp_p))
+
+plot(density(df_mice$poids_naiss[!manq_p]), main = "Poids de naissance : observé vs imputé", xlab = "grammes")
+lines(density(imp_p), col = "red")
+legend("topright", c("observé", "imputé"), col = c("black", "red"), lty = 1)
+
+# Variables catégorielles : pourcentages observés vs imputés
+comp_cat <- function(v) {
+  manq <- is.na(df_mice[[v]])
+  niv  <- levels(df_mice[[v]])
+  obs  <- table(factor(as.character(df_mice[[v]][!manq]), levels = niv))
+  imp  <- table(factor(unlist(lapply(imps, function(d) as.character(d[[v]][manq]))), levels = niv))
+  round(cbind(observe = 100 * prop.table(obs), impute = 100 * prop.table(imp)), 1)
+}
+comp_cat("ANC4_f"); comp_cat("instruction_f"); comp_cat("quintile_f")
+```
+
+## G3. Relations entre variables
+
+```{r g3}
+# Taille perçue / poids : corrélation avant (observés) et après imputation
+cor(df_mice$taille_m18, df_mice$poids_naiss, use = "complete.obs")
+mean(sapply(imps, function(d) cor(d$taille_m18, d$poids_naiss)))
+
+# Poids moyen selon le lieu d'accouchement
+cbind(observe   = tapply(df_mice$poids_naiss, df_mice$lieu_f, mean, na.rm = TRUE),
+      complete  = rowMeans(sapply(imps, function(d) tapply(d$poids_naiss, d$lieu_f, mean))))
+
+# Rapports de cotes : cas disponibles vs MICE (objets créés en F1)
+data.frame(terme = names(or_cd), OR_cas_disponibles = round(or_cd, 2), OR_MICE = round(unname(or_mi), 2))
+```
+
+## G4. Indicateurs et incertitude
+
+```{r g4}
+se <- function(x) as.numeric(sqrt(diag(as.matrix(vcov(x)))))
+
+anem_cd_dn <- svymean(~anemie, plan_dn, na.rm = TRUE)
+anem_mi    <- MIcombine(with(plan_mice, svymean(~anemie, na.rm = TRUE)))
+
+g4 <- data.frame(
+  indicateur = c("ANC4", "Faible poids", "Anémie (mères, dernière naissance)"),
+  cas_disponibles = c(fmt(anc4_cd), fmt(fp_cd), fmt(anem_cd_dn)),
+  MICE            = c(fmt(anc4_mi), fmt(fp_mi), fmt(anem_mi)),
+  SE_cd   = round(100 * c(se(anc4_cd), se(fp_cd), se(anem_cd_dn)), 3),
+  SE_mice = round(100 * c(se(anc4_mi), se(fp_mi), se(anem_mi)), 3)
+)
+g4$ratio_SE <- round(g4$SE_mice / g4$SE_cd, 2)
+g4$verdict  <- ifelse(g4$ratio_SE < 0.8, "suspect : fausse précision", "ok")
+g4
+```
+
+## G5. Traçabilité
+
+```{r g5}
+# Indicatrices de valeur imputée
+base_dn$imp_poids       <- is.na(base_dn$poids_naiss)
+base_dn$imp_ANC4        <- is.na(base_dn$ANC4)
+base_dn$imp_instruction <- is.na(base_dn$instruction_f)
+base_dn$imp_quintile    <- is.na(base_dn$quintile_f)
+base_dn$imp_anemie      <- is.na(base_dn$anemie) & base_dn$hv027 == 1
+
+# Manquants initiaux par type (statuts créés en partie A)
+list(poids = table(base_dn$poids_exploi), anc = table(base_dn$statut_anc),
+     instruction = table(base_dn$statut_instruction), quintile = table(base_dn$statut_quintile),
+     anemie = table(base_dn$statut_anemie))
+
+# Journal de traitement
+journal_g <- data.frame(
+  variable = c("poids_naiss", "ANC4", "instruction", "quintile", "anemie"),
+  n_imputes = c(sum(base_dn$imp_poids), sum(base_dn$imp_ANC4), sum(base_dn$imp_instruction),
+                sum(base_dn$imp_quintile), sum(base_dn$imp_anemie)),
+  methode  = c("pmm", "logreg", "polr", "polr", "logreg"),
+  m = imp_mice$m, maxit = imp_mice$iteration, graine = 2026,
+  controles = "G1 bornes ; G2 distributions ; G3 relations ; G4 erreurs-types",
+  limites = "MAR supposé ; MNAR non couvert (voir analyse de sensibilité)"
+)
+journal_g
+write.csv(journal_g, "journal_traitement.csv", row.names = FALSE, fileEncoding = "UTF-8")
+```
+
+# PARTIE H : valeurs aberrantes
+
+## H1. Règles de domaine
+
+```{r h1}
+# Poids de naissance hors 500-6000 g (les codes 9996 et 9998 sont exclus explicitement)
+j_poids <- naiss_poids %>%
+  filter(!is.na(m19), !m19 %in% c(9996, 9998), m19 < 500 | m19 > 6000) %>%
+  transmute(variable = "poids_naissance", id = paste0(caseid, "-", bidx),
+            valeur = m19, regle = "H1 : hors 500-6000 g", m18 = as.numeric(m18))
+
+# Hémoglobine hors 3-20 g/dl
+j_hb <- Femmes %>%
+  filter(!is.na(ha53), as.numeric(ha53) < 30 | as.numeric(ha53) > 200) %>%
+  transmute(variable = "hemoglobine", id = caseid, valeur = as.numeric(ha53) / 10,
+            regle = "H1 : hors 3-20 g/dl", m18 = NA_real_)
+
+# Distance au centre de santé > 100 km
+j_dist <- grappes %>%
+  filter(as.numeric(distance_cs_km) > 100) %>%
+  transmute(variable = "distance_cs", id = v001, valeur = as.numeric(distance_cs_km),
+            regle = "H1 : > 100 km", m18 = NA_real_)
+
+# Parité supérieure au nombre d'années depuis 13 ans
+j_par <- Femmes %>%
+  filter(v_resultat == 1, !is.na(v201), as.numeric(v201) > as.numeric(v012) - 13) %>%
+  transmute(variable = "parite", id = caseid, valeur = as.numeric(v201),
+            regle = "H1 : parité > âge - 13", m18 = NA_real_)
+
+# Taille du ménage (hv009) différente du nombre de membres de la grille
+j_hh <- menages_unique %>%
+  filter(hv015 == 1) %>%
+  left_join(count(membres, hhid, name = "n_membres"), by = "hhid") %>%
+  filter(as.numeric(hv009) != n_membres) %>%
+  transmute(variable = "taille_menage", id = hhid, valeur = as.numeric(hv009),
+            regle = "H1 : hv009 != nb de membres", m18 = NA_real_)
+
+j_h1 <- bind_rows(j_poids, j_hb, j_dist, j_par, j_hh)
+table(j_h1$variable)
+```
+
+## H2. Valeurs extrêmes (Tukey et z robuste)
+
+```{r h2}
+tukey <- function(x) {
+  q <- quantile(x, c(.25, .75), na.rm = TRUE); i <- q[2] - q[1]
+  x < q[1] - 1.5 * i | x > q[2] + 1.5 * i
+}
+zrob <- function(x) abs(0.6745 * (x - median(x, na.rm = TRUE)) / mad(x, constant = 1, na.rm = TRUE)) > 3.5
+zcla <- function(x) abs(scale(x)) > 3.5   # z classique (moyenne et écart-type), pour comparaison
+
+poids_ok <- naiss_poids$m19[naiss_poids$poids_exploi == "observé"]
+hb_ok    <- Femmes$hb_gdl[!is.na(Femmes$hb_gdl)]
+dist_ok  <- as.numeric(grappes$distance_cs_km); dist_ok <- dist_ok[dist_ok <= 100]
+
+h2 <- data.frame(
+  variable  = c("poids", "hemoglobine", "distance"),
+  n         = c(length(poids_ok), length(hb_ok), length(dist_ok)),
+  tukey     = c(sum(tukey(poids_ok)), sum(tukey(hb_ok)), sum(tukey(dist_ok))),
+  z_robuste = c(sum(zrob(poids_ok)), sum(zrob(hb_ok)), sum(zrob(dist_ok))),
+  z_classique = c(sum(zcla(poids_ok)), sum(zcla(hb_ok)), sum(zcla(dist_ok)))
+)
+h2
+```
+
+## H3. Incohérences : poids et taille perçue
+
+```{r h3}
+h3 <- naiss_poids %>%
+  filter(poids_exploi == "observé", as.numeric(m18) %in% 1:5) %>%
+  mutate(taille = factor(as.numeric(m18)))
+fit_h3 <- lm(m19 ~ taille, data = h3)
+h3$rs <- rstandard(fit_h3)
+
+h3_flag <- h3 %>% filter(abs(rs) > 3) %>% select(caseid, bidx, m19, m18, rs)
+nrow(h3_flag)
+h3_flag %>% arrange(m18, m19) %>% head(20)
+```
+
+Un bébé de plus de 5 kg perçu « très gros » est atypique mais plausible. Un bébé de 1 kg perçu « très gros » est incohérent : deux sources contradictoires, donc l'une des deux est probablement fausse.
+
+## H4. Classer et décider (journal des valeurs aberrantes)
+
+```{r h4}
+# Valeurs extrêmes de Tukey (poids plausibles) ajoutées au journal
+j_h2 <- naiss_poids %>%
+  filter(poids_exploi == "observé", tukey(m19)) %>%
+  transmute(variable = "poids_naissance", id = paste0(caseid, "-", bidx), valeur = m19,
+            regle = "H2 : Tukey", m18 = as.numeric(m18))
+j_h3 <- h3_flag %>%
+  transmute(variable = "poids_naissance", id = paste0(caseid, "-", bidx), valeur = m19,
+            regle = "H3 : résidu > 3", m18 = as.numeric(m18))
+
+journal_h <- bind_rows(j_h1, j_h2, j_h3) %>%
+  mutate(
+    nature = case_when(
+      variable == "distance_cs" ~ "erreur probable",
+      grepl("^H1", regle) ~ "erreur certaine",
+      grepl("^H3", regle) & ((m18 %in% 1:2 & valeur < 2000) | (m18 %in% 4:5 & valeur > 4000)) ~ "erreur probable",
+      TRUE ~ "valeur atypique plausible"),
+    decision = case_when(
+      variable == "taille_menage" ~ "correction par le nombre de membres de la grille",
+      nature %in% c("erreur certaine", "erreur probable") ~ "mise à manquant puis imputation",
+      TRUE ~ "conservation")
+  ) %>%
+  select(variable, id, valeur, regle, nature, decision)
+
+table(journal_h$nature, journal_h$decision)
+
+# Application sur le poids : les valeurs mises à manquant rejoignent les parties B à D
+ids_na <- journal_h %>% filter(variable == "poids_naissance", decision == "mise à manquant puis imputation") %>% pull(id)
+naiss_poids$poids_h <- ifelse(naiss_poids$poids_exploi == "observé" &
+                                !(paste0(naiss_poids$caseid, "-", naiss_poids$bidx) %in% ids_na),
+                              naiss_poids$m19, NA)
+
+write.csv(journal_h, "journal_valeurs_aberrantes.csv", row.names = FALSE, fileEncoding = "UTF-8")
+```
+
+## H5. Influence des valeurs atypiques
+
+```{r h5}
+# Poids de naissance : conserver, supprimer (Tukey), winsoriser (1er et 99e centiles)
+p <- poids_ok
+lim <- quantile(p, c(.01, .99))
+resume_p <- function(x) c(n = length(x), moyenne = mean(x), ecart_type = sd(x),
+                          faible_poids_pct = 100 * mean(x < 2500), macrosomie_pct = 100 * mean(x >= 4000))
+round(rbind(conserver  = resume_p(p),
+            supprimer  = resume_p(p[!tukey(p)]),
+            winsoriser = resume_p(pmin(pmax(p, lim[1]), lim[2]))), 2)
+
+# Anémie sévère (Hb < 7 g/dl) : mêmes trois traitements
+h <- hb_ok
+limh <- quantile(h, c(.01, .99))
+resume_h <- function(x) c(n = length(x), moyenne = mean(x), ecart_type = sd(x), severe_pct = 100 * mean(x < 7))
+round(rbind(conserver  = resume_h(h),
+            supprimer  = resume_h(h[!tukey(h)]),
+            winsoriser = resume_h(pmin(pmax(h, limh[1]), limh[2]))), 2)
+```
+
+Lecture attendue : la suppression ou la winsorisation touchent justement les queues (faible poids, macrosomie, anémie sévère), donc elles déforment ces indicateurs ; la conservation des valeurs plausibles les préserve.
+
+PartieI: L'imputation traite la non-réponse partielle, question par question. La non-réponse totale, celle des
+femmes absentes ou ayant refusé l'entretien, et les défauts de la base de sondage se traitent autrement :
+en modifiant les poids. La partie I construit des poids redressés étape par étape et mesure ce que chaque
+étape change aux estimations et à leur précision. Elle s'appuie sur le fichier marges_population.csv.
+I1. Partir des poids de sondage. Calculer le poids de sondage de chaque femme éligible en divisant hv005
+par un million. Vérifier que la somme de ces poids est proche du nombre de femmes éligibles et non de la
+taille de la population, et expliquer ce que signifie un poids normalisé.
+
+```{r}
+poids_i1 <- Femmes$hv005 / 1e6
+
+data.frame(femmes_eligibles = nrow(Femmes),
+           poids_manquants  = sum(is.na(poids_i1)),
+           somme_poids      = sum(poids_i1, na.rm = TRUE),
+           poids_moyen      = mean(poids_i1, na.rm = TRUE),
+           population       = 4250000)
+```
+
+Les pondérations de l'échantillon sont calculées par l'outil d'échantillonnage du DHS à partir des probabilités de sélection de chaque ménage et des taux de réponse des ménages et des individus. Ces pondérations initiales sont ensuite normalisées en les divisant par la moyenne des pondérations initiales (égale à la somme des pondérations initiales divisée par la somme du nombre de cas), de sorte que la somme des pondérations normalisées soit égale à la somme des cas pour l'ensemble de l'échantillon. La normalisation est effectuée séparément pour chaque pondération.
+
+
+I2. Corriger la non-réponse totale. Corriger les poids des répondantes de trois façons. Par classes d'abord,
+en répartissant dans chaque strate le poids des non-répondantes sur les répondantes, puis en comparant
+le résultat avec v005. Par cellules ensuite, en croisant strate et groupe d'âge, avec un effectif minimal de
+20 femmes par cellule. Par score de propension enfin, en estimant la probabilité de réponse par une
+régression logistique sur la région, le milieu, le groupe d'âge et le quintile de bien-être, puis en regroupant
+les femmes en cinq classes de propension. Expliquer pourquoi des classes de propension sont préférables
+à un poids individuel égal à l'inverse de la probabilité estimée.
+```{r}
+#Préparation des données
+library(dplyr)
+
+base_i <- c1 %>%
+  mutate(
+    d = hv005 / 1e6,
+    v012_num = as.numeric(v012),
+    # Âge hors champ : v012 s'il est valide, sinon on borne à 15-49
+    age_i = case_when(
+      between(age_grille, 15, 49) ~ as.numeric(age_grille),
+      between(v012_num, 15, 49)   ~ v012_num,
+      TRUE ~ pmin(pmax(as.numeric(coalesce(age_grille, v012_num)), 15), 49)),
+    groupe_age = cut(age_i, breaks = c(14, 19, 24, 29, 34, 39, 44, 49),
+                     labels = c("15-19", "20-24", "25-29", "30-34",
+                                "35-39", "40-44", "45-49")))
+
+stopifnot(nrow(base_i) == nrow(Femmes), !anyNA(base_i$groupe_age), !anyNA(base_i$d))
+
+
+#Par strate
+base_i <- base_i %>%
+  group_by(v022) %>%
+  mutate(f_strate = sum(d) / sum(d[repondu == 1])) %>%
+  ungroup() %>%
+  mutate(w_strate = ifelse(repondu == 1, d * f_strate, 0))
+
+comp <- base_i %>%
+  filter(repondu == 1) %>%
+  mutate(rapport = w_strate / (v005 / 1e6))
+
+c(total_avant = sum(base_i$d), total_apres = sum(base_i$w_strate))
+summary(comp$rapport)
+
+#Par cellules strate × âge
+# Regroupe des âges voisins jusqu'à au moins 20 femmes
+regrouper <- function(n, seuil = 20) {
+  cl <- integer(length(n)); k <- 1; cumul <- 0
+  for (i in seq_along(n)) {
+    cl[i] <- k
+    cumul <- cumul + n[i]
+    if (cumul >= seuil) { k <- k + 1; cumul <- 0 }
+  }
+  if (cumul > 0 && k > 1) cl[cl == k] <- k - 1
+  cl
+}
+
+cellules <- base_i %>%
+  count(v022, groupe_age) %>%
+  arrange(v022, groupe_age) %>%
+  group_by(v022) %>%
+  mutate(cellule = regrouper(n)) %>%
+  ungroup() %>%
+  dplyr::select(v022, groupe_age, cellule)
+
+base_i <- base_i %>%
+  left_join(cellules, by = c("v022", "groupe_age")) %>%
+  group_by(v022, cellule) %>%
+  mutate(n_cellule = n(),
+         f_cellule = sum(d) / sum(d[repondu == 1])) %>%
+  ungroup() %>%
+  mutate(w_cellule = ifelse(repondu == 1, d * f_cellule, 0))
+
+c(effectif_min = min(base_i$n_cellule),
+  facteur_max  = max(base_i$f_cellule),
+  total_apres  = sum(base_i$w_cellule))
+
+#par score de propension
+m_prop <- glm(repondu ~ region + milieu + groupe_age + quintile_f,
+              data = base_i, family = binomial)
+base_i$p_rep <- predict(m_prop, type = "response")
+
+bornes <- unique(quantile(base_i$p_rep, probs = seq(0, 1, 0.2)))
+base_i$classe_prop <- cut(base_i$p_rep, breaks = bornes, include.lowest = TRUE)
+
+base_i <- base_i %>%
+  group_by(classe_prop) %>%
+  mutate(f_prop = sum(d) / sum(d[repondu == 1])) %>%
+  ungroup() %>%
+  mutate(w_prop = ifelse(repondu == 1, d * f_prop, 0))
+
+base_i %>%
+  group_by(classe_prop) %>%
+  summarise(femmes = n(), taux_reponse = mean(repondu), facteur = first(f_prop))
+
+sum(base_i$w_prop)
+
+
+```
+
+Les non-répondantes reçoivent un poids nul. Leur poids est reporté sur les répondantes du même groupe, en multipliant le poids de chaque répondante par le rapport entre la somme des poids de toutes les femmes du groupe et celle des répondantes. Pour les trois méthodes, la somme des poids reste égale à 8 183,1.
+Le rapport entre le poids obtenu et v005 vaut 1 pour les répondantes. v005 intègre donc déjà la correction de la non-réponse par strate.
+Les groupes d'âge voisins sont réunis pour que chaque cellule compte au moins 20 femmes éligibles. L'effectif minimal est de 20 et le plus grand facteur de correction est de 1,44.
+
+
+Avec un poids égal à 1/p, une probabilité très faible produit un poids très grand, ce qui augmente la variance. Ce poids dépend aussi directement du modèle. Avec les classes, le modèle sert seulement à regrouper des femmes semblables : les poids sont plus stables et moins sensibles aux erreurs du modèle.
+
+
+
+
+
+
+##I3. Post-stratifier. 
+```{r}
+
+## ---------- I3 : Post-stratification (région x milieu) ----------
+library(dplyr)
+library(survey)
+options(survey.lonely.psu = "adjust")
+
+marges <- read.csv("marges_population.csv", encoding = "UTF-8")
+
+# 1) Table des marges populationnelles pour les 28 croisements région x milieu
+pop_reg_mil <- marges %>%
+  filter(variable == "region_milieu") %>%
+  transmute(
+    region_milieu = as.character(modalite),
+    Freq          = as.numeric(effectif_femmes)
+  )
+
+nrow(pop_reg_mil)      
+sum(pop_reg_mil$Freq)  
+
+# 2) Restriction aux répondantes (w_cellule > 0) et déclaration du plan de sondage
+repondantes <- base_i %>%
+  filter(repondu == 1) %>%
+  mutate(region_milieu = paste0(v024, "_", v025))
+
+plan_nr <- svydesign(
+  ids     = ~v001,
+  strata  = ~v022,
+  weights = ~w_cellule,
+  data    = repondantes,
+  nest    = TRUE
+)
+
+# 3) Post-stratification via survey::postStratify()
+plan_ps <- postStratify(
+  design     = plan_nr,
+  strata     = ~region_milieu,
+  population = pop_reg_mil
+)
+
+repondantes$w_poststrat <- weights(plan_ps)
+summary(repondantes$w_poststrat)
+
+# 4) Vérification de la reproduction exacte des 28 effectifs
+verif_ps <- repondantes %>%
+  group_by(region_milieu) %>%
+  summarise(
+    n_rep        = n(),
+    poids_avant  = round(sum(w_cellule), 2),
+    poids_apres  = round(sum(w_poststrat), 2),
+    facteur_ps   = round(sum(w_poststrat) / sum(w_cellule), 2),
+    .groups      = "drop"
+  ) %>%
+  left_join(pop_reg_mil, by = "region_milieu") %>%
+  mutate(ecart = round(poids_apres - Freq, 6))
+
+print(verif_ps, n = 28)
+stopifnot(nrow(verif_ps) == 28, max(abs(verif_ps$ecart)) < 1e-6)
+
+# 5) Rattachement dans base_i (poids nul pour les non-répondantes)
+base_i <- base_i %>%
+  left_join(repondantes %>% select(caseid, w_poststrat), by = "caseid") %>%
+  mutate(w_poststrat = coalesce(w_poststrat, 0))
+
+```
+
+
+
+## I4 : Calage sur les marges (région, milieu, groupe d'âge) 
+
+```{r}
+
+
+# 1) Extraction des trois tables de marges unidimensionnelles
+pop_region <- marges %>%
+  filter(variable == "region") %>%
+  transmute(v024 = as.integer(modalite), Freq = as.numeric(effectif_femmes))
+
+pop_milieu <- marges %>%
+  filter(variable == "milieu") %>%
+  transmute(v025 = as.integer(modalite), Freq = as.numeric(effectif_femmes))
+
+pop_age <- marges %>%
+  filter(variable == "groupe_age") %>%
+  transmute(
+    groupe_age = factor(modalite, levels = levels(repondantes$groupe_age)),
+    Freq       = as.numeric(effectif_femmes)
+  )
+
+# Contrôle des totaux marginaux et harmonisation de l'arrondi de 100 femmes sur groupe_age
+c(total_region = sum(pop_region$Freq),
+  total_milieu = sum(pop_milieu$Freq),
+  total_age_brut = sum(pop_age$Freq))
+
+pop_age_harm <- pop_age %>%
+  mutate(Freq = Freq * (sum(pop_region$Freq) / sum(Freq)))
+
+# 2) Calage par raking via survey::rake()
+plan_cal <- rake(
+  design             = plan_nr,
+  sample.margins     = list(~v024, ~v025, ~groupe_age),
+  population.margins = list(pop_region, pop_milieu, pop_age_harm),
+  control            = list(maxit = 30, epsilon = 1e-4, verbose = FALSE)
+)
+
+repondantes$w_calage <- weights(plan_cal)
+summary(repondantes$w_calage)
+
+# (Équivalence directe avec calibrate(..., calfun = "raking") sur formule additive)
+# plan_cal_alt <- calibrate(
+#   design     = plan_nr,
+#   formula    = ~ factor(v024) + factor(v025) + groupe_age,
+#   population = c(`(Intercept)` = 4250000,
+#                  setNames(pop_region$Freq[-1], paste0("factor(v024)", pop_region$v024[-1])),
+#                  setNames(pop_milieu$Freq[-1], paste0("factor(v025)", pop_milieu$v025[-1])),
+#                  setNames(pop_age_harm$Freq[-1], paste0("groupe_age", pop_age_harm$groupe_age[-1]))),
+#   calfun     = "raking"
+# )
+
+# 3) Vérification de la reproduction des 3 ensembles de marges
+verif_reg <- repondantes %>%
+  group_by(v024) %>%
+  summarise(est = round(sum(w_calage), 2), .groups = "drop") %>%
+  left_join(pop_region, by = "v024") %>%
+  mutate(ecart = round(est - Freq, 5))
+
+verif_mil <- repondantes %>%
+  group_by(v025) %>%
+  summarise(est = round(sum(w_calage), 2), .groups = "drop") %>%
+  left_join(pop_milieu, by = "v025") %>%
+  mutate(ecart = round(est - Freq, 5))
+
+verif_age <- repondantes %>%
+  group_by(groupe_age) %>%
+  summarise(est = round(sum(w_calage), 2), .groups = "drop") %>%
+  left_join(pop_age_harm, by = "groupe_age") %>%
+  mutate(ecart = round(est - Freq, 5))
+
+verif_reg
+verif_mil
+verif_age
+
+# 4) Rattachement dans base_i (poids nul pour les non-répondantes)
+base_i <- base_i %>%
+  left_join(repondantes %>% select(caseid, w_calage), by = "caseid") %>%
+  mutate(w_calage = coalesce(w_calage, 0))
+```
+
+
+## I5 : Comparaison des estimations selon le jeu de poids
+
+```{r i5-estimations}
+library(dplyr); library(survey)
+
+# Répondantes uniquement, avec tous les jeux de poids construits en I1-I4
+rep_i <- base_i %>% filter(repondu == 1)
+rep_i$ANC4 <- base_dn$ANC4[match(rep_i$caseid, base_dn$caseid)]   # ANC4 de la dernière naissance (NA si aucune)
+
+# Les 7 jeux de poids comparés
+poids_i <- list(
+  sans_ponderation = rep(1, nrow(rep_i)),
+  sondage          = rep_i$d,
+  corr_strate      = rep_i$w_strate,
+  corr_cellule     = rep_i$w_cellule,
+  corr_propension  = rep_i$w_prop,
+  post_strat       = rep_i$w_poststrat,
+  calage           = rep_i$w_calage
+)
+
+# Les 6 indicateurs demandés pour un jeu de poids w
+estimer <- function(w) c(
+  part_15_24_pct    = 100 * weighted.mean(rep_i$groupe_age %in% c("15-19", "20-24"), w),
+  part_urbaines_pct = 100 * weighted.mean(rep_i$v025 == 1, w),
+  age_moyen         = weighted.mean(rep_i$age_i, w),
+  sans_instruct_pct = 100 * weighted.mean(rep_i$instruction == 0, w, na.rm = TRUE),
+  ANC4_pct          = 100 * weighted.mean(rep_i$ANC4, w, na.rm = TRUE),
+  anemie_pct        = 100 * weighted.mean(rep_i$anemie, w, na.rm = TRUE)
+)
+tab_i5 <- round(do.call(rbind, lapply(poids_i, estimer)), 2)
+
+# Valeurs de la population (marges) pour les deux indicateurs qu'elles permettent de vérifier
+pop_ref <- c(
+  part_15_24_pct    = 100 * sum(pop_age_harm$Freq[pop_age_harm$groupe_age %in% c("15-19", "20-24")]) / sum(pop_age_harm$Freq),
+  part_urbaines_pct = 100 * pop_milieu$Freq[pop_milieu$v025 == 1] / sum(pop_milieu$Freq),
+  age_moyen = NA, sans_instruct_pct = NA, ANC4_pct = NA, anemie_pct = NA)
+tab_i5 <- rbind(tab_i5, population_marges = round(pop_ref, 2))
+tab_i5
+
+# Écart de chaque jeu de poids par rapport aux poids de sondage
+ecart_i5 <- round(sweep(tab_i5[2:7, ], 2, tab_i5["sondage", ]), 2)
+ecart_i5
+```
+
+Pour chaque jeu de poids, le bloc calcule les six indicateurs sur les 7 291 répondantes (la ligne `sans_ponderation` utilise des poids égaux à 1). Il ajoute les valeurs de la population données par les marges, uniquement pour la part des 15-24 ans et la part des urbaines. Le second tableau mesure l'écart de chaque correction par rapport aux poids de sondage.
+
+ Les trois corrections de la non-réponse changent peu les résultats, car v005 contient déjà une correction par strate. La post-stratification et le calage sont les étapes qui bougent le plus les parts des urbaines et des 15-24 ans, parce qu'elles utilisent des informations extérieures à l'enquête. Si ces deux parts se rapprochent des marges, cela montre que la base de sondage est ancienne : la population a rajeuni et s'est urbanisée, surtout à Dakar, et l'échantillon sous-représente ces groupes. Les indicateurs ANC4 et anémie dépendent de ces groupes (milieu, âge) et bougent donc aussi, mais moins que les structures démographiques.
+
+## I6 : Dispersion des poids et écrêtage
+
+```{r i6-dispersion}
+# Dispersion de chaque jeu de poids (poids strictement positifs : on exclut le jeu « sans pondération »)
+dispersion <- function(w) {
+  w <- w[w > 0]
+  cv <- sd(w) / mean(w)
+  c(n = length(w), cv = cv, deff_kish = 1 + cv^2, rapport_max_min = max(w) / min(w),
+    n_effectif = length(w) / (1 + cv^2))
+}
+tab_i6 <- round(do.call(rbind, lapply(poids_i[-1], dispersion)), 3)
+tab_i6
+```
+
+Le coefficient de variation (CV) mesure l'inégalité des poids. L'effet de plan de Kish, `1 + CV²`, indique de combien la variance augmente à cause de cette inégalité seule. Le rapport entre le plus grand et le plus petit poids repère les poids extrêmes. L'effectif effectif `n / deff` est le nombre de femmes qui donnerait la même précision avec des poids égaux.
+
+```{r i6-ecretage}
+# Seuils d'écrêtage 
+med_w  <- median(rep_i$w_calage)
+seuil_haut <- 3 * med_w
+seuil_bas  <- med_w / 3
+c(mediane = med_w, seuil_bas = seuil_bas, seuil_haut = seuil_haut,
+  nb_trop_forts = sum(rep_i$w_calage > seuil_haut), nb_trop_faibles = sum(rep_i$w_calage < seuil_bas))
+
+# Ajout d'ANC4 dans le plan calé (même ordre que « repondantes »)
+anc4_rep <- base_dn$ANC4[match(repondantes$caseid, base_dn$caseid)]
+plan_cal  <- update(plan_cal, ANC4 = anc4_rep)
+
+# Écrêtage des poids de calage (survey::trimWeights)
+plan_trim <- trimWeights(plan_cal, upper = seuil_haut, lower = seuil_bas)
+
+# Comparaison avant / après sur la dispersion et sur l'erreur-type d'ANC4
+w_trim <- weights(plan_trim)
+rbind(avant = dispersion(weights(plan_cal)), apres = dispersion(w_trim))
+
+anc4_avant <- svymean(~ANC4, plan_cal,  na.rm = TRUE)
+anc4_apres <- svymean(~ANC4, plan_trim, na.rm = TRUE)
+data.frame(
+  poids     = c("Calage", "Calage écrêté"),
+  ANC4_pct  = round(100 * c(coef(anc4_avant), coef(anc4_apres)), 2),
+  erreur_type_pts = round(100 * c(SE(anc4_avant), SE(anc4_apres)), 3)
+)
+```
+
+Le premier bloc compte les poids hors des seuils. Le second bloc les écrête avec `trimWeights`, qui garde le calage sur les marges (les totaux restent reproduits). Il compare ensuite la dispersion et l'erreur-type d'ANC4 avant et après.
+
+*Arbitrage biais-variance.* Écrêter réduit le CV, donc la variance et l'erreur-type, mais éloigne légèrement les poids de ceux qui corrigent exactement la non-réponse et la base de sondage : le biais peut augmenter. Si peu de poids dépassent les seuils, l'écrêtage change à peine l'erreur-type et il vaut mieux garder le calage non écrêté. Si quelques poids très forts dominent (rapport max/min élevé), l'écrêtage est utile.
+
+**Poids recommandé pour les analyses finales : Le calage sur région, milieu et âge est le choix le plus défendable s'il reproduit les marges et si son effet de plan reste modéré. Sinon, la post-stratification région × milieu est une alternative plus simple. Dans les deux cas, préciser que ces poids corrigent la non-réponse totale et les défauts de la base de sondage, mais pas la non-réponse partielle, qui reste traitée par l'imputation.
+
+
+
+
+  
+  
+  
+
+```{r}
+
+# Export des deux bases et de la base imputée par MICE
+write.csv(base_i,  "base_femmes.csv", row.names = FALSE, na = "", fileEncoding = "UTF-8")
+write.csv(base_dn, "base_derniere_naissance.csv", row.names = FALSE, na = "", fileEncoding = "UTF-8")
+write.csv(complete(imp_mice, "long"), "base_derniere_naissance_mice.csv",
+          row.names = FALSE, fileEncoding = "UTF-8")
+list.files(pattern = "\\.csv$")
+dim(read.csv("base_femmes.csv", colClasses = c(caseid = "character")))              # 8119 lignes
+dim(read.csv("base_derniere_naissance.csv", colClasses = c(caseid = "character")))  # 2648 lignes
+dim(read.csv("base_derniere_naissance_mice.csv"))                                   # 52960 lignes
+```
